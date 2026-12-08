@@ -1,6 +1,7 @@
-# 交接 · 2026-12-08 15:20 · 陪伴通话 / 陪伴设置改版（0.7.0，**未部署**）
+# 交接 · 2026-12-08 15:20 · 陪伴通话 / 陪伴设置改版（0.7.0）
 
-> 代码已改完并提交（`33205f0`，基线 `055c22f`），测试与构建通过；**没有装到正在跑的 DSH、没有在真实界面点过**。
+> **2026-12-08 16:15 更新**：0.7.0 已打包并装进 `profile web`，服务端已热重载到新代码（见文末「安装测试记录」）。
+> 代码已改完并提交（`33205f0`，基线 `055c22f`），测试与构建通过。
 > 仓库：`E:\root\projects\live2d-fatfish`（本次新建的 git，只跟踪 `handoff-20261208/plugin` + 交接文档）。
 > 工作副本：`handoff-20261208/plugin`（0.6.10 → **0.7.0**）。线上仍是 0.6.9（`~/.dsh/profiles/web/node_modules/dsh-live2d-fatfish`）。
 
@@ -60,7 +61,37 @@
 删除：`test/desktop-call-hud.test.mjs`。
 
 ## 5. 硬提醒（沿用上一轮）
-
 - 别在 `E:\root\...` 直接跑 exe（`0xC0000409`）；壳装在 `E:\apps\FatFish`。
 - 鱼窗 `WDA_EXCLUDEFROMCAPTURE`：整屏截图看不到鱼，用 CDP `Page.captureScreenshot`。
 - `hosts.json` / `desktop-token` 含密钥，不要提交。
+
+---
+
+## 6. 安装测试记录（2026-12-08 15:20–16:20）
+
+### 做了什么
+1. 重新构建两个 bundle：`node scripts/build-client.mjs`、`node scripts/build-desktop-stage.mjs`（需要 `FATFISH_REACT_DIR=E:\root\projects\live2d-fatfish\.tools\react\vendor`）。
+2. `npm pack` → `dsh-live2d-fatfish-0.7.0.tgz`（123 个文件，2.39 MB）。
+3. 备份旧版：`C:\Users\luo\.dsh\backups\live2d-fatfish-0.6.9-20261208-152230`（整包目录 + `cordis.patch.yml.bak` + `package.json.bak`）。
+4. `dsh plugin --profile web add .\dsh-live2d-fatfish-0.7.0.tgz` → 装在 `C:\Users\luo\.dsh\profiles\web\node_modules\dsh-live2d-fatfish`（0.7.0）。
+5. **不用重启进程**：用 `plugin_manager` 把 `include:live2d-fatfish` 停一次再开一次，DSH 重新 import 了磁盘上的新包。
+
+### 验证到的（有证据）
+| 项 | 证据 |
+|---|---|
+| 服务端确实是 0.7.0 | `GET /desktop/live2d/companion/state`（Bearer bind token）返回 `policy.passion = "normal"`、`policy.nextSpeakAt = <epoch>`——这两个字段只有 0.7.0 的 `policy.snapshot()` 才有（重载前同一接口没有）。 |
+| 新舞台页已上线 | `GET /desktop/live2d/stage` 返回的 HTML（1.87 MB，15:22:43）里含 `fatfish-call-fx` / `fatfish-call-glitch`。 |
+| 桌面壳已加载新页 | `fatfish-shell.exe` PID 17392 于 15:58 启动（晚于重载），拿到的就是新 `<html>`。 |
+| 页面能起来 | 无头 Chrome 打开 stage 页：`data-fatfish-desktop="ready"`、canvas 存在、SSE `bus=open`、Cubism Core 5.1 初始化完成、`/desktop/live2d/{info,model3,core}` 全 200。 |
+| 客户端 UI | `tools/preview/serve.mjs` 用**真实组件**渲染：`E:\root\evidence\live2d-fatfish\20261208-1330-ui\`（connecting / iris 乱码 / live / ended / empty / settings）。 |
+
+### 没验到的（重要）
+- **鱼本体在无头 Chrome 里画不出来**：桌面舞台页依赖壳的 `fit_window` / `set_stage_scale` / `update_mask` 三个 Tauri IPC；普通 Chrome 里这些全部 `failed: desktop bridge unavailable`，舞台没被适配到窗口，canvas 抽出来是空白。→ **鱼的真实观感只能在 `E:\apps\FatFish` 的桌宠窗口里看**（该窗口又被 `WDA_EXCLUDEFROMCAPTURE` 排除，整屏截图抓不到）。
+- **`op=companion-settings` 没有从真机 HTTP 验过**：`/api/*` 在 DSH 登录闸门后面（`curl` 打 `/` 也是 401），我没有浏览器登录态。设置页模型下拉 / 间隔倒计时的**真实点击**要你刷新页面后点一遍。
+- 设置写入文件 `<stateDir>\companion-settings.json` 目前还不存在（没点过任何设置项），属于预期。
+
+### 你现在该做的两步
+1. **浏览器 F5 刷新 127.0.0.1:8080**（客户端 bundle 是 0.7.0，旧页面还跑着 0.6.9 的 UI）。
+2. 点「陪伴通话」→ 看鱼是不是先藏 1.5 秒、再在桌宠位置闪条纹成体；点「陪伴设置」→ 选一个模型、把间隔调到 1 分钟、切一次热情档，然后看 `op=companion-settings` 返回值和 `companion-settings.json` 是否落盘。
+
+回滚：`dsh plugin --profile web add C:\Users\luo\.dsh\backups\live2d-fatfish-0.6.9-20261208-152230`（目录形式需要重新 `npm pack`，或者直接 `New-Item -ItemType SymbolicLink` / 复制回 node_modules）。
