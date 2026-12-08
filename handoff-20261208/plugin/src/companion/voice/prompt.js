@@ -76,6 +76,12 @@ export function describeObservation(observation = {}, { now = Date.now } = {}) {
   return lines.join('\n')
 }
 
+/** 热情程度（陪伴设置）在她这一轮里的一句话状态。 */
+const PASSION_LINES = Object.freeze({
+  quiet: '[状态] 你今天话少：只有他叫你的时候才开口。',
+  warm: '[状态] 你今天兴致很高：更主动、更热络，话可以多一点。',
+})
+
 /**
  * @param {object} input
  * @param {'watch'|'call'|'banter'} [input.mode]
@@ -85,6 +91,7 @@ export function describeObservation(observation = {}, { now = Date.now } = {}) {
  * @param {string} [input.digest]
  * @param {boolean} [input.ownerReplied]
  * @param {{active?:boolean, since?:number}|null} [input.call]
+ * @param {'quiet'|'normal'|'warm'} [input.passion]
  * @param {() => number} [input.now]
  * @returns {{system:string, messages:Array}}
  */
@@ -96,6 +103,7 @@ export function buildVoicePrompt({
   digest = '',
   ownerReplied = false,
   call = null,
+  passion = 'normal',
   now = Date.now,
 } = {}) {
   const clock = typeof now === 'function' ? now : () => now
@@ -110,6 +118,7 @@ export function buildVoicePrompt({
 
   if (digest) sections.push(digest)
   if (observation) sections.push(describeObservation(observation, { now: clock }))
+  if (PASSION_LINES[passion]) sections.push(PASSION_LINES[passion])
   sections.push(`[这一轮]\n${actInstruction(act, threadHint)}`)
 
   return {

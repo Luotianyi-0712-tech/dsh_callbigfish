@@ -12,6 +12,7 @@ import {
 } from './bridge/presence.js'
 import { createSessionService } from './bridge/session-service.js'
 import { createCallService } from './bridge/call-service.js'
+import { createCompanionSettingsStore } from './src/companion/settings.js'
 import { createCallVoice } from './src/companion/call-voice.js'
 import { createExtensionService } from './bridge/extension-service.js'
 import { createDeviceService } from './bridge/device-service.js'
@@ -626,6 +627,34 @@ async function bootCompanion(ctx, config, services, state) {
     logger,
   })
   state.screenState = screenState
+
+  // 陪伴设置（说话间隔 / 热情程度 / 自选模型）：磁盘是唯一真相，启动即生效。
+  const settingsStore = createCompanionSettingsStore({ stateDir: desktop.stateDir, logger })
+  const applyCompanionSettings = async (patch = {}) => {
+    const next = settingsStore.patch(patch)
+    const applied = state.companion?.applySettings?.(next) || {}
+    // 她的会话 Agent 也跟着换模型（human 模式下说话走 voice 路由，这里只是让
+    // 会话里的转录与实际一致）。失败不影响设置本身。
+    if (next.model) {
+      try {
+        await sessionService.select({
+          sessionId: state.companion?.sessionId || null,
+          provider: next.model.provider,
+          model: next.model.model,
+          reasoningEffort: next.model.reasoningEffort,
+        })
+      } catch (error) {
+        logger?.warn?.(`live2d-fatfish: companion session model not switched (${String(error?.message || error)})`)
+      }
+    }
+    return { ok: true, settings: next, applied }
+  }
+  try { state.companion?.applySettings?.(settingsStore.get()) } catch {}
+  const companionSettings = {
+    get: () => settingsStore.get(),
+    patch: applyCompanionSettings,
+    catalog: () => sessionService.catalog(),
+  }
   state.sessionService = sessionService
   state.callService = callService
   // Companion voice needs the call state for its register (watch ↔ call) and
@@ -687,6 +716,7 @@ async function bootCompanion(ctx, config, services, state) {
     extension: extensionService,
     device: deviceService,
     screen: screenState,
+    settings: companionSettings,
   })
   if (!model?.modelDir) {
     logger?.warn?.('live2d-fatfish: modelDir is not configured; the stage route will answer 503')

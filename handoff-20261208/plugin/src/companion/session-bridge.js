@@ -602,6 +602,7 @@ export function createSessionBridge({
     }
     if (voiceInFlight) {
       voiceDropped += 1
+      lastSilent = { reason: 'voice-busy', at }
       return { accepted: false, reason: 'voice-busy', observationId: observation.id, sceneChanged }
     }
     // Budget/DND/quiet gates are checked *before* the model call: a blocked
@@ -663,6 +664,7 @@ export function createSessionBridge({
         call: call && call.state === 'active'
           ? { active: true, since: Number.isFinite(call.startedAt) ? call.startedAt : null }
           : null,
+        passion: typeof policy.passion === 'function' ? policy.passion() : 'normal',
         at,
         commit: false,
       })
@@ -679,6 +681,20 @@ export function createSessionBridge({
       if (!idle) {
         voiceDropped += 1
         lastSilent = { reason: 'main-busy', at: clock() }
+        return
+      }
+      // 说话间隔是硬规则：模型调用和等主回复都会花时间，发布前再过一遍闸门，
+      // 任何一句都不会落在间隔里。
+      const gate = policy.canSpeak({
+        source: 'companion',
+        text: result.text,
+        intensity: Number.isFinite(result.intensity) ? result.intensity : 5,
+        hash: typeof observation?.hash === 'string' ? observation.hash : null,
+        at: clock(),
+      })
+      if (!gate.ok) {
+        voiceDropped += 1
+        lastSilent = { reason: gate.reason, at: clock() }
         return
       }
       const plan = typeof planFromRules === 'function'

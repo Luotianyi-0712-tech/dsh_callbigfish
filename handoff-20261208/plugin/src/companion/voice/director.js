@@ -53,6 +53,7 @@ function observationMaterial(observation) {
  * @param {() => number} [input.now]
  * @param {number} [input.replyWindowMs]
  * @param {number} [input.idleOpenMs]
+ * @param {'quiet'|'normal'|'warm'} [input.passion] 陪伴设置里的热情程度
  * @returns {{act:string, reason:string, threadHint:string|null}}
  */
 export function planAct({
@@ -62,9 +63,12 @@ export function planAct({
   now = Date.now,
   replyWindowMs = 45_000,
   idleOpenMs = 8 * MINUTE,
+  passion = 'normal',
 } = {}) {
   const clock = typeof now === 'function' ? now : () => now
   const at = clock()
+  const warm = passion === 'warm'
+  const quiet = passion === 'quiet'
   const lastUser = ledger?.lastUser || null
   const lastSpoken = ledger?.lastSpoken || null
   const intensity = Number.isFinite(Number(observation?.intensity)) ? Number(observation.intensity) : 5
@@ -85,8 +89,11 @@ export function planAct({
     return { act: 'reply', reason: 'call-reply', threadHint: null }
   }
 
+  // 「安静」档：除了回他的话，这轮都不开口。
+  if (quiet) return { act: 'silent', reason: 'passion-quiet', threadHint: null }
+
   // A salient screen event is worth a reaction even without a thread.
-  if (intensity >= 5) {
+  if (intensity >= (warm ? 3 : 5)) {
     return { act: 'react', reason: 'salient', threadHint: null }
   }
 
@@ -104,11 +111,11 @@ export function planAct({
   }
 
   // Nothing happening for a long while: a low-key opener is allowed.
-  if (spokenAge >= idleOpenMs && intensity >= 2) {
+  if (spokenAge >= (warm ? 3 * MINUTE : idleOpenMs) && intensity >= 2) {
     return { act: 'open', reason: 'idle', threadHint: null }
   }
   // Material changed after a quiet stretch: react even when it is not loud.
-  if (spokenAge >= 90_000 && intensity >= 3) {
+  if (spokenAge >= (warm ? 45_000 : 90_000) && intensity >= 3) {
     return { act: 'react', reason: 'changed', threadHint: null }
   }
 

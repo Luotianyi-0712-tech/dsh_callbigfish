@@ -542,6 +542,31 @@ export function createCompanionRuntime({
     callProvider = typeof fn === 'function' ? fn : null
   }
 
+  /**
+   * 陪伴设置生效（`companion-settings.json` → 运行时）。三项都是可选的：
+   * `null` / 缺省表示继续跟随宿主配置。
+   *
+   * 说话间隔与热情程度立刻进策略闸门；模型换的是她说话的路由（human 模式），
+   * 她的会话 Agent 由调用方通过 `sessionController.selectModel` 同步。
+   */
+  function applySettings(settings = {}) {
+    const applied = {}
+    if (settings && Number.isFinite(settings.minGapSec)) {
+      applied.minGapSec = policy.setMinGap(settings.minGapSec)
+    }
+    if (settings && typeof policy.setPassion === 'function' && settings.passion) {
+      applied.passion = policy.setPassion(settings.passion)
+    }
+    if (settings && settings.model && voice && typeof voice.setRoute === 'function') {
+      const result = voice.setRoute(settings.model)
+      applied.model = result.ok ? result.route : null
+      if (!result.ok) {
+        logger?.warn?.(`live2d-fatfish: companion model route rejected (${result.reason})`)
+      }
+    }
+    return applied
+  }
+
   function voiceSnapshot() {
     try {
       return typeof voice?.snapshot === 'function' ? voice.snapshot() : { mode: 'classic' }
@@ -656,6 +681,7 @@ export function createCompanionRuntime({
     setVoiceMode,
     noteCall,
     setCallProvider,
+    applySettings,
     voiceSnapshot,
     voiceDigest,
     setScene,

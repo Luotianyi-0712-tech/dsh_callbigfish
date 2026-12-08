@@ -35,6 +35,12 @@ import {
   stagePauseState,
   tierCap,
 } from './perf.js'
+import {
+  CALL_FX_STYLE_ID,
+  CALL_STAGE_CSS,
+  playCallFx,
+  shouldPlayCallFx,
+} from './call-fx.js'
 
 /* ------------------------------------------------------------------ */
 /* constants                                                           */
@@ -55,50 +61,6 @@ const COMPANION_MUSIC_URL = `${DESKTOP_PREFIX}/companion/music`
 const COMPANION_DND_URL = `${DESKTOP_PREFIX}/companion/dnd`
 /** Companion music / DND polling cadence (contract §10: desktop page every 5 s). */
 const SMTC_POLL_MS = 5000
-
-/* Companion 2.0 · call timer HUD (top-right of the desktop stage). */
-const CALL_STATUS_URL = `${DESKTOP_PREFIX}/call`
-export const CALL_HUD_ID = 'fatfish-call-hud'
-export const CALL_HUD_CLOCK_ID = 'fatfish-call-hud-clock'
-export const CALL_HUD_DOT_ID = 'fatfish-call-hud-dot'
-export const CALL_HUD_STYLE_ID = 'fatfish-call-hud-style'
-/** 「接通中…」 text shown while the host has not confirmed the call yet. */
-export const CALL_HUD_CONNECTING_LABEL = '接通中…'
-/** Red-dot breathing period; `prefers-reduced-motion` disables it. */
-const CALL_DOT_PERIOD = '1.6s'
-/** The 1 Hz HUD refresh + generic fade-out length (spec: 180 ms). */
-const CALL_HUD_TICK_MS = 1000
-export const CALL_HUD_FADE_MS = 180
-/** Fallback call poll: 1 Hz while the SSE bus is not open (COMPANION 2.0 §3). */
-const CALL_POLL_MS = 1000
-const CALL_POLL_MAX_FAILURES = 3
-
-const CONNECTING_CALL_STATES = new Set(['ringing', 'dialing', 'connecting', 'starting', 'pending', 'incoming'])
-const ACTIVE_CALL_STATES = new Set(['active', 'in-call', 'in_call', 'connected', 'ongoing', 'answered'])
-
-/**
- * Companion 2.0 · 接通成体：桌面舞台从「乱码」聚合成实体。
- *
- * 只在 `ringing/connecting → active` 那一次转场上播放：给舞台根节点加
- * `fatfish-call-reveal`，700ms 后移除（纯 CSS clip-path/filter，不动布局、
- * 不碰 canvas）。`prefers-reduced-motion: reduce` 直接跳过。
- */
-export const CALL_REVEAL_MS = 700
-export const CALL_REVEAL_CLASS = 'fatfish-call-reveal'
-export const CALL_REVEAL_STYLE_ID = 'fatfish-call-reveal-style'
-export const CALL_REVEAL_CSS = [
-  `@keyframes fatfish-call-reveal{0%{clip-path:inset(46% 0 46% 0);filter:blur(8px) brightness(1.6) saturate(0)}55%{clip-path:inset(16% 0 16% 0);filter:blur(3px) brightness(1.2) saturate(.65)}100%{clip-path:inset(0 0 0 0);filter:blur(0) brightness(1) saturate(1)}}`,
-  `#live2d-fatfish-stage.${CALL_REVEAL_CLASS}{animation:fatfish-call-reveal ${CALL_REVEAL_MS}ms cubic-bezier(.2,.72,.24,1) both}`,
-  `@media (prefers-reduced-motion: reduce){#live2d-fatfish-stage.${CALL_REVEAL_CLASS}{animation:none !important;clip-path:none !important;filter:none !important}}`,
-].join('')
-
-/** 该次 call 帧是否要播「乱码 → 成体」：只有连接态落到接通的瞬间。 */
-export function shouldPlayCallReveal(previousState, nextState, { reducedMotion = false } = {}) {
-  if (reducedMotion) return false
-  const prev = typeof previousState === 'string' ? previousState.trim().toLowerCase() : ''
-  const next = typeof nextState === 'string' ? nextState.trim().toLowerCase() : ''
-  return CONNECTING_CALL_STATES.has(prev) && ACTIVE_CALL_STATES.has(next)
-}
 
 /** Frozen desktop window size at scale 1 (CSS px). The shell pins the bottom
  * right corner and grows the window to the upper-left; the Stage fills it. */
@@ -380,81 +342,6 @@ export function nextDesktopScale(scale, deltaY) {
   const base = clampDesktopScale(scale)
   const direction = Number(deltaY) < 0 ? 1 : -1
   return clampDesktopScale(Math.round((base + direction * DESKTOP_SCALE_STEP) * 100) / 100)
-}
-
-/* ------------------------------------------------------------------ */
-/* Companion 2.0 · call timer HUD (pure)                               */
-/* ------------------------------------------------------------------ */
-
-/**
- * `ms` → `mm:ss`, or `h:mm:ss` past one hour (the HUD's frozen format).
- * Negative/NaN input clamps to `00:00`; the caller owns the *source* of the
- * duration (always the host clock, never a locally accumulated counter).
- */
-export function formatClock(ms) {
-  const value = Number(ms)
-  const total = Number.isFinite(value) && value > 0 ? Math.floor(value / 1000) : 0
-  const hours = Math.floor(total / 3600)
-  const minutes = Math.floor((total % 3600) / 60)
-  const seconds = total % 60
-  const pad = part => String(part).padStart(2, '0')
-  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`
-}
-
-/**
- * The HUD's whole decision, as a pure function of one host `call` frame and the
- * local clock.
- *
- * Host frames (`callService.snapshot()` / `GET /desktop/live2d/call`) carry
- * `state: idle|ringing|active|ended|missed`, `since` (epoch ms the call
- * connected), `durationMs` (host-measured) and `serverTime`. The local clock
- * only *reads* that base — `now - since` — it never counts seconds itself
- * (CONTRACTS-P2P3 §3.8), so a dropped frame or a slow 1 Hz tick cannot drift.
- *
- * - connecting (`ringing`/`dialing`/`pending`) → 「接通中…」, never `00:00`
- * - active → `mm:ss` from the host `since` (falls back to `durationMs` for an
- *   older host that sends no `since`)
- * - ended/missed/idle → hidden (`ended` keeps its phase so the DOM can fade
- *   for 180 ms instead of snapping)
- *
- * @param {object|null} call one host call frame
- * @param {number} [now] local epoch ms
- * @returns {{visible: boolean, phase: 'connecting'|'active'|'ended'|'idle',
- *   label: string, elapsedMs: number, state: string}}
- */
-export function hudViewFor(call, now = Date.now()) {
-  const value = call && typeof call === 'object' && !Array.isArray(call) ? call : null
-  const state = value && typeof value.state === 'string' ? value.state.trim().toLowerCase() : 'idle'
-  const at = Number.isFinite(now) ? Number(now) : Date.now()
-  if (state && CONNECTING_CALL_STATES.has(state)) {
-    return { visible: true, phase: 'connecting', label: CALL_HUD_CONNECTING_LABEL, elapsedMs: 0, state }
-  }
-  if (value && value.pending === true && !ACTIVE_CALL_STATES.has(state)) {
-    // Local "just dialed" beat: the host has not echoed `ringing` yet.
-    return { visible: true, phase: 'connecting', label: CALL_HUD_CONNECTING_LABEL, elapsedMs: 0, state: state || 'pending' }
-  }
-  if (!ACTIVE_CALL_STATES.has(state)) {
-    return {
-      visible: false,
-      phase: state === 'ended' || state === 'missed' ? 'ended' : 'idle',
-      label: '',
-      elapsedMs: 0,
-      state: state || 'idle',
-    }
-  }
-  const since = Number(value.since)
-  let elapsedMs
-  if (Number.isFinite(since) && since > 0) {
-    elapsedMs = Math.max(0, at - since)
-  } else {
-    // Older host without `since`: keep the host's measurement and add only the
-    // wall time since that snapshot was taken.
-    const duration = Number(value.durationMs)
-    const snapAt = Number(value.serverTime ?? value.at)
-    elapsedMs = Number.isFinite(duration) ? Math.max(0, duration) : 0
-    if (Number.isFinite(snapAt) && snapAt > 0) elapsedMs += Math.max(0, at - snapAt)
-  }
-  return { visible: true, phase: 'active', label: formatClock(elapsedMs), elapsedMs, state }
 }
 
 /**
@@ -2351,7 +2238,6 @@ export async function bootDesktop(options = {}) {
   function stopStageWork() {
     stopMaskLoop()
     stopHoverSync()
-    stopCallHud()
     // Nothing reads the call clock while the window is hidden: the fallback
     // poll stops too (it is restarted on resume).
     stopCallPoll()
@@ -2359,7 +2245,6 @@ export async function bootDesktop(options = {}) {
 
   /** Restart the loops and force one correct alpha frame immediately. */
   function startStageWork() {
-    startCallHud()
     ensureCallPoll()
     if (handle.state !== 'ready' && handle.state !== 'offline') return
     // Resume must not wait for the next 250 ms mask tick, or the shell's hit
@@ -2398,180 +2283,6 @@ export async function bootDesktop(options = {}) {
     windowPauseTimer = win.setInterval(syncWindowPause, 500)
   }
 
-  /* ---------------- Companion 2.0 · call timer HUD ---------------- */
-
-  /**
-   * Top-right 92×26 capsule. DOM contract (also the acceptance handle):
-   *
-   *   <div id="fatfish-call-hud" role="timer" aria-live="off"
-   *        aria-label="通话计时" data-fatfish-ui="1"
-   *        data-visible="true|false" data-phase="connecting|active|ended|idle"
-   *        data-state="<host call.state>">
-   *     <span id="fatfish-call-hud-dot" class="fatfish-call-dot"></span>
-   *     <span id="fatfish-call-hud-clock" class="fatfish-call-clock">mm:ss</span>
-   *   </div>
-   *
-   * Fixed to the *page* (not the model), `pointer-events:none`, so it can never
-   * eat a drag/tap. It has no hang-up button on purpose: the desktop is a
-   * display surface, hanging up belongs to the call UI.
-   */
-  const CALL_HUD_CSS = [
-    `@keyframes fatfish-call-breathe{0%,100%{opacity:.35;transform:scale(.8)}50%{opacity:1;transform:scale(1.08)}}`,
-    `#${CALL_HUD_ID} .fatfish-call-dot{animation:fatfish-call-breathe ${CALL_DOT_PERIOD} ease-in-out infinite}`,
-    `@media (prefers-reduced-motion: reduce){`,
-    `#${CALL_HUD_ID} .fatfish-call-dot{animation:none !important;opacity:1;transform:none}`,
-    `#${CALL_HUD_ID}{transition:none !important}`,
-    `}`,
-  ].join('')
-
-  let callHudTimer = 0
-  let callHudEl = null
-  let callHudClockEl = null
-  let callHudStyleReady = false
-  let callPollTimer = 0
-  let callPollFailures = 0
-
-  function ensureCallHudStyle() {
-    if (callHudStyleReady) return
-    if (!doc || !doc.head || typeof doc.createElement !== 'function') return
-    callHudStyleReady = true
-    try {
-      if (typeof doc.getElementById === 'function' && doc.getElementById(CALL_HUD_STYLE_ID)) return
-      const style = doc.createElement('style')
-      style.id = CALL_HUD_STYLE_ID
-      style.textContent = CALL_HUD_CSS
-      doc.head.appendChild(style)
-    } catch {}
-  }
-
-  /* ---------------- Companion 2.0 · 接通成体（桌面舞台） ---------------- */
-
-  let callRevealTimer = 0
-  let callRevealStyleReady = false
-
-  function ensureCallRevealStyle() {
-    if (callRevealStyleReady) return
-    if (!doc || !doc.head || typeof doc.createElement !== 'function') return
-    callRevealStyleReady = true
-    try {
-      if (typeof doc.getElementById === 'function' && doc.getElementById(CALL_REVEAL_STYLE_ID)) return
-      const style = doc.createElement('style')
-      style.id = CALL_REVEAL_STYLE_ID
-      style.textContent = CALL_REVEAL_CSS
-      doc.head.appendChild(style)
-    } catch {}
-  }
-
-  function stagePrefersReducedMotion() {
-    try {
-      const media = typeof win.matchMedia === 'function' ? win.matchMedia('(prefers-reduced-motion: reduce)') : null
-      return media?.matches === true
-    } catch {
-      return false
-    }
-  }
-
-  /**
-   * 给 `#live2d-fatfish-stage` 挂 700ms 的成体动画，到点自己摘掉 class。
-   * reduced motion / 舞台不在 / classList 缺失时安静跳过。
-   */
-  function playCallReveal(from = null) {
-    if (stagePrefersReducedMotion()) return false
-    const node = typeof doc.getElementById === 'function' ? doc.getElementById('live2d-fatfish-stage') : null
-    if (!node || !node.classList || typeof node.classList.add !== 'function') return false
-    ensureCallRevealStyle()
-    try {
-      node.classList.remove(CALL_REVEAL_CLASS)
-      node.classList.add(CALL_REVEAL_CLASS)
-    } catch {
-      return false
-    }
-    if (callRevealTimer) win.clearTimeout(callRevealTimer)
-    callRevealTimer = win.setTimeout(() => {
-      callRevealTimer = 0
-      try { node.classList.remove(CALL_REVEAL_CLASS) } catch {}
-    }, CALL_REVEAL_MS)
-    handle.callRevealAt = now()
-    handle.callRevealFrom = from
-    return true
-  }
-
-  function ensureCallHud() {
-    if (callHudEl) return callHudEl
-    if (!doc || !doc.body || typeof doc.createElement !== 'function') return null
-    ensureCallHudStyle()
-    let el = typeof doc.getElementById === 'function' ? doc.getElementById(CALL_HUD_ID) : null
-    if (!el) {
-      el = doc.createElement('div')
-      el.id = CALL_HUD_ID
-      el.setAttribute?.('role', 'timer')
-      el.setAttribute?.('aria-live', 'off')
-      el.setAttribute?.('aria-label', '通话计时')
-      // Same opt-out as the rest of the chrome: never a passthrough hit target.
-      el.setAttribute?.('data-fatfish-ui', '1')
-      el.dataset.visible = 'false'
-      el.dataset.phase = 'idle'
-      el.dataset.state = 'idle'
-      el.style.cssText = [
-        'position:fixed', 'top:8px', 'right:10px',
-        'width:92px', 'height:26px', 'box-sizing:border-box',
-        'display:flex', 'align-items:center', 'justify-content:space-between',
-        'padding:0 9px', 'border-radius:999px',
-        'background:rgba(7,16,25,.78)',
-        'border:1px solid rgba(255,255,255,.12)',
-        '-webkit-backdrop-filter:blur(8px)', 'backdrop-filter:blur(8px)',
-        'color:#E9F2FF',
-        'font-family:"PingFang SC","Microsoft YaHei",sans-serif',
-        'font-size:13px', 'font-weight:600', 'line-height:1',
-        'font-variant-numeric:tabular-nums', 'letter-spacing:.02em',
-        'white-space:nowrap', 'overflow:hidden', 'user-select:none',
-        'pointer-events:none', 'z-index:40',
-        'opacity:0', `transition:opacity ${CALL_HUD_FADE_MS}ms ease`,
-      ].join(';')
-      const dot = doc.createElement('span')
-      dot.id = CALL_HUD_DOT_ID
-      dot.className = 'fatfish-call-dot'
-      dot.setAttribute?.('aria-hidden', 'true')
-      dot.style.cssText = [
-        'width:6px', 'height:6px', 'border-radius:999px', 'flex:0 0 auto',
-        'background:#FF5C7A', 'box-shadow:0 0 6px rgba(255,92,122,.6)',
-      ].join(';')
-      const clock = doc.createElement('span')
-      clock.id = CALL_HUD_CLOCK_ID
-      clock.className = 'fatfish-call-clock'
-      clock.textContent = ''
-      clock.style.cssText = 'font:inherit;font-variant-numeric:tabular-nums;min-width:0'
-      el.appendChild(dot)
-      el.appendChild(clock)
-      doc.body.appendChild(el)
-      callHudClockEl = clock
-    } else {
-      callHudClockEl = typeof doc.getElementById === 'function' ? doc.getElementById(CALL_HUD_CLOCK_ID) : null
-    }
-    callHudEl = el
-    return el
-  }
-
-  function renderCallHud(view) {
-    const el = callHudEl
-    if (!el) return
-    const visible = view.visible === true
-    el.dataset.visible = visible ? 'true' : 'false'
-    el.dataset.phase = view.phase
-    el.dataset.state = view.state || 'idle'
-    if (callHudClockEl) callHudClockEl.textContent = visible ? view.label : ''
-    try { el.style.opacity = visible ? '1' : '0' } catch {}
-    try { el.setAttribute?.('aria-hidden', visible ? 'false' : 'true') } catch {}
-    handle.callHud = {
-      visible,
-      phase: view.phase,
-      state: view.state || 'idle',
-      label: visible ? view.label : '',
-      source: handle.callSource,
-      updatedAt: now(),
-    }
-  }
-
   let lastAutoShownCall = ''
 
   /**
@@ -2588,30 +2299,28 @@ export async function bootDesktop(options = {}) {
     void safeInvoke('show_window')
   }
 
-  /** Recompute one HUD frame from the current host `call` frame. */
-  function syncCallHud() {
-    const el = ensureCallHud()
-    if (!el) return null
-    const view = hudViewFor(handle.lastCall, now())
-    renderCallHud(view)
-    return view
+  function stagePrefersReducedMotion() {
+    try {
+      const media = typeof win.matchMedia === 'function' ? win.matchMedia('(prefers-reduced-motion: reduce)') : null
+      return media?.matches === true
+    } catch {
+      return false
+    }
   }
 
-  function startCallHud() {
-    // Offline stage: no host, no calls — never mount a timer that cannot tick.
-    if (offlineMode) return false
-    if (callHudTimer) return true
-    if (!ensureCallHud()) return false
-    syncCallHud()
-    callHudTimer = win.setInterval(syncCallHud, CALL_HUD_TICK_MS)
-    return true
-  }
-
-  function stopCallHud() {
-    if (!callHudTimer) return false
-    win.clearInterval(callHudTimer)
-    callHudTimer = 0
-    return true
+  /** 接通前隐藏 + 接通特效的 CSS：桌面页自己注入一次（网页由通话对话框注入）。 */
+  function ensureCallFxStyle() {
+    if (!doc || !doc.head || typeof doc.createElement !== 'function') return false
+    if (typeof doc.getElementById === 'function' && doc.getElementById(CALL_FX_STYLE_ID)) return true
+    try {
+      const style = doc.createElement('style')
+      style.id = CALL_FX_STYLE_ID
+      style.textContent = CALL_STAGE_CSS
+      doc.head.appendChild(style)
+      return true
+    } catch {
+      return false
+    }
   }
 
   function mirrorCallDataset(call) {
@@ -2620,13 +2329,24 @@ export async function bootDesktop(options = {}) {
     const state = call.state || 'idle'
     const previous = handle.mirroredCallState
     handle.mirroredCallState = state
-    root.dataset.fatfishCall = state
+    // 舞台只认两种 dataset：接通前藏起来（connecting），接通后交给特效与常态。
+    const connecting = state === 'ringing' || state === 'dialing' || state === 'pending'
+    root.dataset.fatfishCall = connecting ? 'connecting' : (state === 'active' ? 'active' : '')
+    root.dataset.fatfishCallState = state
     root.dataset.fatfishCallSource = handle.callSource || ''
     const live = state === 'active' || state === 'ringing'
     root.dataset.fatfishCallSince = String(live && call.since ? call.since : '')
-    // 「先乱码再出现」只在连接 → 接通的转场上播一次；mid-call 重连不重播。
-    if (shouldPlayCallReveal(previous, state)) playCallReveal(previous)
+    // 「先乱码再成体」只在连接 → 接通的转场上播一次；mid-call 重连不重播。
+    if (shouldPlayCallFx(previous, state, { reducedMotion: stagePrefersReducedMotion() })) {
+      ensureCallFxStyle()
+      handle.callFxAt = now()
+      handle.callFxFrom = previous
+      playCallFx({ doc, win, reducedMotion: false })
+    }
   }
+
+  let callPollTimer = 0
+  let callPollFailures = 0
 
   /**
    * Local fallback for the call clock: `GET /desktop/live2d/call`, 1 Hz, only
@@ -2678,7 +2398,6 @@ export async function bootDesktop(options = {}) {
       handle.lastCall = call
       autoShowForCall(call)
       mirrorCallDataset(call)
-      syncCallHud()
       return call
     } catch (error) {
       callPollFailures += 1
@@ -2796,7 +2515,6 @@ export async function bootDesktop(options = {}) {
         handle.callSource = 'hello'
         handle.callAt = now()
         mirrorCallDataset(helloCall)
-        syncCallHud()
       }
       const speech = snapshot.speech && typeof snapshot.speech === 'object' ? snapshot.speech : null
       if (speech && typeof speech.text === 'string' && speech.text) {
@@ -2869,7 +2587,6 @@ export async function bootDesktop(options = {}) {
       handle.callAt = now()
       lastActivityAt = now()
       mirrorCallDataset(call)
-      syncCallHud()
       renderStage()
     })
     bus.on('screen.state', data => {
@@ -2993,9 +2710,8 @@ export async function bootDesktop(options = {}) {
     startMaskLoop()
     startHoverSync()
     startFitObservers()
-    // Companion 2.0: the call HUD is page chrome, not part of the model; it is
-    // created lazily and kept alive by the 1 Hz clock (or the SSE call frames).
-    startCallHud()
+    // Companion 2.0: 接通前隐藏 + 接通特效的 CSS 先注入，1Hz 兜底轮询照旧。
+    ensureCallFxStyle()
     ensureCallPoll()
     handle.state = 'ready'
     doc.documentElement.dataset.fatfishDesktop = 'ready'

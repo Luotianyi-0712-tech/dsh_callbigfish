@@ -23,7 +23,6 @@ import {
   COMPANION_CSS,
   ICONS,
   MOTION,
-  PASSION_LOCK_NOTE,
   PASSION_TIERS,
   SPEECH_GAP_PRESETS,
   PAIRING_POLL_INTERVAL_MS,
@@ -35,18 +34,16 @@ import {
   WHALE_GLYPH,
   WhaleMark,
   badgeFor,
-  budgetLine,
-  budgetMeterPercent,
   callBarLabel,
   callBarTimerText,
   callButtonFor,
   callPhaseDataset,
   conversationTargetOf,
   callPhaseFor,
-  callRevealSeg,
   callStatusText,
   connectingFloorMs,
   dndStaleLabel,
+  gapRemainingSeconds,
   holdIrisPhase,
   ignoredMinutesLeft,
   menuActionFor,
@@ -63,7 +60,6 @@ import {
   relativeTime,
   screenToggleHint,
   screenToggleLabel,
-  speechBudgetRows,
   speechGapSeconds,
 } from '../src/companion-ui.js'
 import * as COMPANION_UI from '../src/companion-ui.js'
@@ -108,12 +104,12 @@ test('设计令牌与动效时长是冻结的那一套', () => {
   assert.equal(TOKENS.signal, '#57D7F2')
   assert.equal(TOKENS.live, '#FF5C7A')
   assert.equal(TOKENS.ok, '#3DDC84')
-  assert.deepEqual({ ...MOTION }, { hover: 120, panel: 220, iris: 1060, ring: 1200 })
+  assert.deepEqual({ ...MOTION }, { hover: 120, panel: 220, iris: 1100, ring: 1200 })
   assert.equal(CALL_FLOOR_MS, 1500)
   assert.equal(CALL_FLOOR_REDUCED_MS, 300)
-  assert.equal(CALL_GLITCH_MS, 460)
-  assert.equal(CALL_REVEAL_MS, 600)
-  assert.ok(CALL_GLITCH_MS >= 380 && CALL_GLITCH_MS <= 520, '信号闪现 380–520ms')
+  assert.equal(CALL_GLITCH_MS, 620)
+  assert.equal(CALL_REVEAL_MS, 480)
+  assert.ok(CALL_GLITCH_MS >= 500 && CALL_GLITCH_MS <= 800, '信号条纹乱码 500–800ms')
   assert.equal(CALL_IRIS_MS, MOTION.iris)
   assert.equal(CALL_IRIS_MS, CALL_GLITCH_MS + CALL_REVEAL_MS)
   assert.ok(CALL_FLOOR_MS >= 1400 && CALL_FLOOR_MS <= 1800, '连接期 1.4–1.8s')
@@ -168,8 +164,8 @@ test('侧边栏镜头图标仍是内联 SVG；大肥鱼本体改成系统 🐳',
   assert.match(whaleMark, /display: 'inline-flex'/)
   assert.ok(!whaleMark.includes('<svg') && !whaleMark.includes("el('svg'"))
   assert.ok(!whaleMark.includes("el('img'") && !whaleMark.includes('<img'))
-  // 两处调用点保持原尺寸：空态 96 / 侧栏徽标 11。
-  assert.match(UI_SRC, /el\(WhaleMark, \{ size: 96 \}\)/)
+  // 两处调用点保持原尺寸：空态 72 / 侧栏徽标 11。
+  assert.match(UI_SRC, /el\(WhaleMark, \{ size: 72 \}\)/)
   assert.match(UI_SRC, /el\(WhaleMark, \{ size: 11, color: TOKENS\.signal \}\)/)
 
   // CallPanelIcon 组件本体只画 SVG + 状态点，不再用 🐟/📞 当图标。
@@ -185,7 +181,7 @@ test('侧边栏镜头图标仍是内联 SVG；大肥鱼本体改成系统 🐳',
   // 设置页图标同样走 SVG。
   const settingsIcon = UI_SRC.slice(
     UI_SRC.indexOf('export function CompanionSettingsIcon'),
-    UI_SRC.indexOf('export function CallHud'),
+    UI_SRC.indexOf('/* ------------------------------------------------------------------ */\n/* P3-A · extension token row'),
   )
   assert.match(settingsIcon, /SettingsIcon/)
   assert.ok(!EMOJI.test(settingsIcon))
@@ -198,15 +194,15 @@ test('侧边栏镜头图标仍是内联 SVG；大肥鱼本体改成系统 🐳',
 /* 通话页状态机                                                         */
 /* ------------------------------------------------------------------ */
 
-test('callPhaseFor：connecting 至少 1500ms，随后 iris 1060ms（闪现+揭示）才 live', () => {
+test('callPhaseFor：connecting 至少 1500ms，随后 iris 1100ms（乱码+成体）才 live', () => {
   assert.equal(callPhaseFor({ bound: false }), 'empty')
   assert.equal(callPhaseFor({ bound: true, hostState: 'active' }), 'live', '进页已在通话 → 直接 live')
   assert.equal(callPhaseFor({ bound: true, hostState: 'idle', startedAt: 1000, now: 1500 }), 'connecting')
   // 宿主已经 active 也要等本地 floor 走完（1000 + 1500 = 2500）
   assert.equal(callPhaseFor({ bound: true, hostState: 'active', startedAt: 1000, now: 2490 }), 'connecting')
   assert.equal(callPhaseFor({ bound: true, hostState: 'active', startedAt: 1000, now: 2500 }), 'iris')
-  assert.equal(callPhaseFor({ bound: true, hostState: 'active', startedAt: 1000, now: 3550 }), 'iris')
-  assert.equal(callPhaseFor({ bound: true, hostState: 'active', startedAt: 1000, now: 3560 }), 'live')
+  assert.equal(callPhaseFor({ bound: true, hostState: 'active', startedAt: 1000, now: 3590 }), 'iris')
+  assert.equal(callPhaseFor({ bound: true, hostState: 'active', startedAt: 1000, now: 3600 }), 'live')
   // 来电先接听
   assert.equal(callPhaseFor({ bound: true, hostState: 'ringing', startedAt: 0, now: 5000 }), 'connecting')
   // 很久没接通
@@ -225,25 +221,14 @@ test('callPhaseFor：connecting 至少 1500ms，随后 iris 1060ms（闪现+揭�
   )
 })
 
-test('iris 内部再分两段：glitch 460ms → reveal 600ms', () => {
-  assert.equal(callRevealSeg({ phase: 'connecting', now: 999 }), null)
-  assert.equal(callRevealSeg({ phase: 'live', now: 999 }), null)
-  // 还没记到进入时刻 = 刚开始 → glitch
-  assert.equal(callRevealSeg({ phase: 'iris', irisStartedAt: 0, now: 9000 }), 'glitch')
-  assert.equal(callRevealSeg({ phase: 'iris', irisStartedAt: 10_000, now: 10_000 }), 'glitch')
-  assert.equal(callRevealSeg({ phase: 'iris', irisStartedAt: 10_000, now: 10_459 }), 'glitch')
-  assert.equal(callRevealSeg({ phase: 'iris', irisStartedAt: 10_000, now: 10_460 }), 'reveal')
-  assert.equal(callRevealSeg({ phase: 'iris', irisStartedAt: 10_000, now: 11_000 }), 'reveal')
-})
-
-test('holdIrisPhase：宿主提早 active 也要把揭示动画放完，reduced 直接瞬切', () => {
+test('holdIrisPhase：宿主提早 active 也要把接通特效放完，reduced 直接瞬切', () => {
   assert.equal(holdIrisPhase('connecting', { now: 1 }), 'connecting')
   assert.equal(holdIrisPhase('live', {}), 'live')
   // 没记到 iris 起点（例如进页已在通话）→ 不硬撑，直接 live
   assert.equal(holdIrisPhase('live', { irisStartedAt: 0, now: 5000 }), 'live')
   assert.equal(holdIrisPhase('live', { irisStartedAt: 1000, now: 1500 }), 'iris')
-  assert.equal(holdIrisPhase('live', { irisStartedAt: 1000, now: 2059 }), 'iris')
-  assert.equal(holdIrisPhase('live', { irisStartedAt: 1000, now: 2060 }), 'live')
+  assert.equal(holdIrisPhase('live', { irisStartedAt: 1000, now: 2099 }), 'iris')
+  assert.equal(holdIrisPhase('live', { irisStartedAt: 1000, now: 2100 }), 'live')
   assert.equal(holdIrisPhase('live', { irisStartedAt: 1000, now: 1200, reducedMotion: true }), 'live')
 })
 
@@ -261,10 +246,9 @@ test('prefers-reduced-motion 把 connecting 地板降到 300ms，并跳过 iris'
   assert.equal(callPhaseFor({ bound: true, hostState: 'active', startedAt: 1000, now: 1310, floorMs: floor, irisMs: 0 }), 'live')
 })
 
-test('callPhaseDataset：默认 iris 仍是 connecting，只有 reveal 段放舞台', () => {
+test('callPhaseDataset：connecting 藏舞台，iris / live 交给接通特效与常态', () => {
   assert.equal(callPhaseDataset('connecting'), 'connecting')
-  assert.equal(callPhaseDataset('iris'), 'connecting')
-  assert.equal(callPhaseDataset('iris', { reveal: true }), 'active')
+  assert.equal(callPhaseDataset('iris'), 'active')
   assert.equal(callPhaseDataset('live'), 'active')
   assert.equal(callPhaseDataset('empty'), '')
   assert.equal(callPhaseDataset('ended'), '')
@@ -284,15 +268,13 @@ test('通话计时只读宿主 since/durationMs，且是 tabular 数字', () => 
   assert.match(UI_SRC, /live2d-call-timer/)
 })
 
-test('徽标只给已绑定会话，通话中升级为 call', () => {
+test('徽标只给已绑定会话；通话状态不外泄到会话行', () => {
   assert.equal(badgeFor(null, 'ses-a'), null)
   assert.equal(badgeFor(status(), 'ses-a'), 'companion')
   assert.equal(badgeFor(status(), 'ses-b'), null)
   assert.equal(badgeFor(status({ bound: false, session: null }), 'ses-a'), null)
   const active = status({ call: { state: 'active', since: 1, durationMs: 2, sessionId: 'ses-a' } })
-  assert.equal(badgeFor(active, 'ses-a'), 'call')
-  const ringing = status({ call: { state: 'ringing', since: 1, durationMs: 0, sessionId: 'ses-a' } })
-  assert.equal(badgeFor(ringing, 'ses-a'), 'call')
+  assert.equal(badgeFor(active, 'ses-a'), 'companion')
 })
 
 test('会话菜单：只有陪伴会话能呼叫，其它会话改为「让她读这条聊天」', () => {
@@ -368,51 +350,54 @@ test('通话页自动开呼、零设置、未绑定给鲸鱼空态', () => {
   }
 })
 
-test('通话页用 dataset + 注入 CSS 让舞台「先乱码再原位出现」', () => {
+test('通话页：接通前藏鱼 → 鱼本体信号条纹乱码 → 在桌宠位置成体', () => {
   assert.match(UI_SRC, /dataset\.fatfishCall = key/)
-  assert.match(UI_SRC, /dataset\.fatfishCallReveal = '1'/)
-  assert.match(UI_SRC, /delete document\.documentElement\.dataset\.fatfishCallReveal/)
+  assert.match(CALL_PAGE_SRC, /playCallFx\(\{ reducedMotion: reduced \}\)/)
   assert.match(CALL_STAGE_CSS, /#live2d-fatfish-stage/)
   assert.match(CALL_STAGE_CSS, /html\[data-fatfish-call="connecting"\]/)
   assert.match(CALL_STAGE_CSS, /opacity:0!important/)
-  assert.match(CALL_STAGE_CSS, /filter:blur\(6px\)!important/)
-  assert.match(CALL_STAGE_CSS, /transform:scale\(\.98\)!important/)
-  // 出现期：clip-path 横条揭示 + filter 从模糊高亮回到正常（600ms）。
-  assert.match(CALL_STAGE_CSS, /html\[data-fatfish-call="active"\]\[data-fatfish-call-reveal="1"\]/)
-  assert.match(CALL_STAGE_CSS, /@keyframes fatfish-call-reveal/)
-  assert.match(CALL_STAGE_CSS, /clip-path:inset\(48% 0 48% 0\)/)
-  assert.match(CALL_STAGE_CSS, /blur\(8px\) brightness\(1\.6\) saturate\(0\)/)
-  assert.match(CALL_STAGE_CSS, /fatfish-call-reveal 600ms/)
-  assert.match(UI_SRC, /animation:fatfish-call-reveal \$\{CALL_REVEAL_MS\}ms/)
+  // 乱码段：横条 + 扫描线 + 红青色散 + 左右抖动，全在鱼本体上。
+  assert.match(CALL_STAGE_CSS, /@keyframes fatfish-call-glitch/)
+  assert.match(CALL_STAGE_CSS, /clip-path:inset\(47% 0 47% 0\)/)
+  assert.match(CALL_STAGE_CSS, /drop-shadow\(4px 0 0 rgba\(255,92,122,\.7\)\)/)
+  assert.match(CALL_STAGE_CSS, /translateX\(-14px\)/)
+  assert.match(CALL_STAGE_CSS, /repeating-linear-gradient\(0deg,rgba\(87,215,242,\.34\)/)
+  assert.match(CALL_STAGE_CSS, /mix-blend-mode:screen/)
+  assert.match(CALL_STAGE_CSS, /@keyframes fatfish-call-scan/)
+  assert.match(CALL_STAGE_CSS, /fatfish-call-glitch 1100ms/)
+  // 位置不动：keyframes 结束在 translateX(0) / scale(1) / clip-path 全开。
+  assert.match(CALL_STAGE_CSS, /100%\{opacity:1;transform:none;clip-path:inset\(0 0 0 0\);filter:none\}/)
   // 连接期：3 圈涟漪错峰 + 图标扫描线。
   assert.match(UI_SRC, /\$\{MOTION\.ring\}ms/)
   assert.match(UI_SRC, /fatfish-call-ring--2\{animation-delay:400ms\}/)
   assert.match(UI_SRC, /fatfish-call-ring--3\{animation-delay:800ms\}/)
   assert.match(UI_SRC, /fatfish-call-scan/)
   assert.match(UI_SRC, /@keyframes fatfish-scan/)
-  // 信号闪现期：条纹层 + 4 条随机高亮带 + RGB 错位 + screen 混合 + 快速衰减。
-  assert.match(UI_SRC, /fatfish-call-glitch/)
-  assert.match(UI_SRC, /repeating-linear-gradient\(0deg,rgba\(87,215,242,\.16\) 0 1px,transparent 1px 3px\)/)
-  assert.match(UI_SRC, /fatfish-glitch-band 520ms/)
-  assert.match(UI_SRC, /fatfish-glitch-rgb 200ms steps\(2,end\) 2/)
-  assert.match(UI_SRC, /text-shadow:2px 0 rgba\(255,92,122,\.5\),-2px 0 rgba\(87,215,242,\.5\)/)
-  assert.match(UI_SRC, /mix-blend-mode:screen/)
-  assert.match(UI_SRC, /fatfish-glitch-out 480ms/)
-  assert.equal((UI_SRC.match(/fatfish-call-glitch-band--\d/g) || []).length >= 3, true)
-  // 必须尊重 reduced motion：直接瞬切，不播扫描带/条纹。
-  assert.match(UI_SRC, /@media \(prefers-reduced-motion: reduce\)/)
-  assert.match(UI_SRC, /animation:none!important/)
-  assert.match(UI_SRC, /\.fatfish-call-glitch\{display:none!important\}/)
-  assert.match(UI_SRC, /animation:none!important;clip-path:none!important/)
-  // 注入的样式表里必须真有这些 keyframes / 规则（不只是源码里出现过）。
+  // 必须尊重 reduced motion：直接瞬切。
+  assert.match(CALL_STAGE_CSS, /@media \(prefers-reduced-motion: reduce\)/)
+  assert.match(CALL_STAGE_CSS, /animation:none!important;clip-path:none!important/)
+  // 注入的样式表里必须真有这些规则（不只是源码里出现过）。
   assert.match(COMPANION_CSS, /@keyframes fatfish-scan/)
-  assert.match(COMPANION_CSS, /\.fatfish-call-glitch\{/)
-  assert.match(COMPANION_CSS, /\.fatfish-call-rgb\{animation:fatfish-glitch-rgb 200ms steps\(2,end\) 2\}/)
-  assert.match(COMPANION_CSS, /@keyframes fatfish-call-reveal/)
-  assert.match(COMPANION_CSS, /\.fatfish-call-scan\{/)
+  assert.match(COMPANION_CSS, /@keyframes fatfish-call-glitch/)
+  assert.match(COMPANION_CSS, /html\[data-fatfish-call="connecting"\]/)
+  // 整页都有底色：接通后不再露出宿主面板的白底。
+  assert.match(CALL_PAGE_SRC, /el\(StageBackdrop, null\)/)
+  assert.ok(!/phase === 'connecting' \|\| phase === 'iris' \|\| phase === 'boot' \|\| phase === 'empty'\s*\?\s*el\(StageBackdrop/.test(CALL_PAGE_SRC))
   // 纯 CSS：不 canvas、不每帧 JS。
   assert.ok(!CALL_PAGE_SRC.includes('canvas'))
   assert.ok(!CALL_PAGE_SRC.includes('requestAnimationFrame'))
+})
+
+test('通话 UI 只在这个对话框里：没有全局 HUD、没有悬浮卡、没有桌面面板', () => {
+  assert.equal('CallHud' in COMPANION_UI, false)
+  assert.equal('DesktopCallPanel' in COMPANION_UI, false)
+  assert.equal('CompanionHover' in COMPANION_UI, false)
+  assert.ok(!UI_SRC.includes('shell.overlay'))
+  assert.ok(!UI_SRC.includes('sidebar.session.row.hover'))
+  assert.ok(!UI_SRC.includes('DesktopCallPanel'))
+  assert.ok(!CLIENT_SRC.includes('DesktopCallPanel'))
+  // 从「⋯」菜单开呼后直接把这个对话框打开。
+  assert.match(UI_SRC, /await poll\.startCall\(sessionId\)[\s\S]{0,80}onOpenCall\?\.\(\)/)
 })
 
 test('「打开会话」只在接通后出现，失败要有一句提示', () => {
@@ -428,31 +413,12 @@ test('「打开会话」只在接通后出现，失败要有一句提示', () =>
 /* 影响：说话 / 静音 / 场景 / 安静时段 / 热情                            */
 /* ------------------------------------------------------------------ */
 
-test('说话预算读宿主 policy 的 windows + limits', () => {
-  const rows = speechBudgetRows({
-    policy: {
-      windows: { tenMin: 2, hour: 5, day: 9 },
-      limits: { speakPer10Min: 6, speakPerHour: 12, speakPerDay: 40 },
-    },
-  })
-  assert.deepEqual(rows.map(row => [row.id, row.label, row.used, row.limit]), [
-    ['tenMin', '10 分钟', 2, 6],
-    ['hour', '1 小时', 5, 12],
-    ['day', '今天', 9, 40],
-  ])
-  // 老 payload：上限平铺、读数平铺
-  const legacy = speechBudgetRows({ windows: { tenMin: 1 }, speakPerHour: 12 })
-  assert.deepEqual(legacy.map(row => [row.id, row.used, row.limit]), [['tenMin', 1, null], ['hour', null, 12]])
-  assert.deepEqual(speechBudgetRows({}), [])
-  assert.deepEqual(speechBudgetRows(null), [])
-
-  assert.equal(budgetMeterPercent({ used: 3, limit: 6 }), 50)
-  assert.equal(budgetMeterPercent({ used: 99, limit: 6 }), 100)
-  assert.equal(budgetMeterPercent({ used: 1 }), 0)
-  assert.equal(budgetLine({ used: 3, limit: 6 }), '3 / 6')
-  assert.equal(budgetLine({ used: 3 }), '3 条')
-  assert.equal(budgetLine(null), '—')
-  assert.match(UI_SRC, /live2d-speech-budget/)
+test('设置页不再有「说话宿主预算」', () => {
+  assert.equal('speechBudgetRows' in COMPANION_UI, false)
+  assert.equal('budgetMeterPercent' in COMPANION_UI, false)
+  assert.equal('budgetLine' in COMPANION_UI, false)
+  assert.ok(!UI_SRC.includes('live2d-speech-budget'))
+  assert.ok(!UI_SRC.includes('说话量（宿主预算）'))
 })
 
 test('静音读数与「取消静音」状态', () => {
@@ -486,26 +452,25 @@ test('安静时段两种 payload 形状都认，读不到就空数组', () => {
   assert.match(UI_SRC, /安静时段由宿主配置决定/)
 })
 
-test('热情档位只读：安静 / 正常 / 热情，注明下一轮接入', () => {
+test('热情程度可写：安静 / 正常 / 热情，走 companion-settings', () => {
   assert.equal(PASSION_TIERS.length, 3)
   assert.deepEqual(PASSION_TIERS.map(tier => tier.label), ['安静', '正常', '热情'])
-  assert.deepEqual(passionTierFor({}), { current: 'normal', locked: true, writable: false })
-  assert.equal(passionTierFor({ muted: true }).current, 'quiet')
-  assert.equal(passionTierFor({ quiet: true }).current, 'quiet')
-  assert.equal(passionTierFor({ quietUntil: Date.now() + 60_000 }).current, 'quiet')
-  assert.equal(passionTierFor({}).writable, false)
-  assert.match(PASSION_LOCK_NOTE, /下一轮接入/)
-  assert.match(PASSION_LOCK_NOTE, /10 分钟 \/ 1 小时 \/ 今天/)
-  // 设置页渲染三格分段控件，且当前档才可点/高亮。
+  assert.deepEqual(passionTierFor({}), { current: 'normal' })
+  assert.equal(passionTierFor({ passion: 'quiet' }).current, 'quiet')
+  assert.equal(passionTierFor({ passion: 'warm' }).current, 'warm')
+  assert.equal(passionTierFor({ passion: 'nope' }).current, 'normal')
+  assert.equal('PASSION_LOCK_NOTE' in COMPANION_UI, false)
+  // 设置页渲染三格分段控件，三格都可点。
   assert.match(UI_SRC, /live2d-speech-passion/)
   assert.match(UI_SRC, /gridTemplateColumns: 'repeat\(3, 1fr\)'/)
   assert.match(UI_SRC, /data-tier/)
-  assert.match(UI_SRC, /disabled: !active/)
+  assert.match(UI_SRC, /save\('passion', \{ passion: item\.id \}/)
+  assert.ok(!/disabled: !active/.test(UI_SRC))
 })
 
-test('说话间隔可写：关闭 / 15 秒 / 30 秒 / 1 分钟 / 3 分钟，走 companion-gap', () => {
-  assert.deepEqual(SPEECH_GAP_PRESETS.map(item => item.seconds), [0, 15, 30, 60, 180])
-  assert.deepEqual(SPEECH_GAP_PRESETS.map(item => item.label), ['关闭', '15 秒', '30 秒', '1 分钟', '3 分钟'])
+test('说话间隔可写且有倒计时：关闭 / 15 秒 / 30 秒 / 1 分钟 / 3 分钟 / 5 分钟', () => {
+  assert.deepEqual(SPEECH_GAP_PRESETS.map(item => item.seconds), [0, 15, 30, 60, 180, 300])
+  assert.deepEqual(SPEECH_GAP_PRESETS.map(item => item.label), ['关闭', '15 秒', '30 秒', '1 分钟', '3 分钟', '5 分钟'])
   assert.ok(SPEECH_GAP_PRESETS.every(item => item.seconds >= 0 && item.seconds <= 3600))
   // 默认（宿主没给 / 非法值）高亮「关闭」。
   assert.equal(speechGapSeconds({}), 0)
@@ -514,14 +479,21 @@ test('说话间隔可写：关闭 / 15 秒 / 30 秒 / 1 分钟 / 3 分钟，走 
   assert.equal(speechGapSeconds({ minGapSec: -5 }), 0)
   assert.equal(speechGapSeconds({ minGapSec: 15 }), 15)
   assert.equal(speechGapSeconds({ minGapSec: 180 }), 180)
+  // 倒计时读宿主的 nextSpeakAt。
+  const now = 1_700_000_000_000
+  assert.equal(gapRemainingSeconds(null, { now }), 0)
+  assert.equal(gapRemainingSeconds({ nextSpeakAt: 0 }, { now }), 0)
+  assert.equal(gapRemainingSeconds({ nextSpeakAt: now - 1000 }, { now }), 0)
+  assert.equal(gapRemainingSeconds({ nextSpeakAt: now + 12_400 }, { now }), 13)
   assert.match(UI_SRC, /live2d-speech-gap-/)
   assert.match(UI_SRC, /\$\{item\.seconds\}/)
-  assert.match(UI_SRC, /const gapSeconds = speechGapSeconds\(policy\)/)
-  assert.match(UI_SRC, /const active = gapSeconds === item\.seconds/)
-  assert.match(UI_SRC, /'companion-gap'/)
+  assert.match(UI_SRC, /save\('gap', \{ minGapSec: item\.seconds \}/)
   assert.match(UI_SRC, /data-active/)
-  assert.match(ROUTES_SRC, /op === 'companion-gap'/)
-  assert.match(ROUTES_SRC, /setMinGap/)
+  assert.match(UI_SRC, /她下次最早 \$\{gapLeft\} 秒后开口/)
+  // 旧的 runtime-only companion-gap 接口删掉了。
+  assert.ok(!UI_SRC.includes('companion-gap'))
+  assert.ok(!ROUTES_SRC.includes("op === 'companion-gap'"))
+  assert.match(ROUTES_SRC, /op === 'companion-settings'/)
 })
 
 
@@ -545,22 +517,26 @@ test('设置页分区顺序：会话 → 模型 → 说话 → 看屏幕 → 配
     assert.match(UI_SRC, new RegExp(`'data-section': '${id}'|\\{ id: '${id}',`), `missing section ${id}`)
   }
   assert.match(SETTINGS_PAGE_SRC, /data-testid': 'live2d-call-settings'/)
-  assert.match(SETTINGS_PAGE_SRC, /免责声明|这里的改动会立刻同步/)
+  assert.match(SETTINGS_PAGE_SRC, /这里的改动立刻生效/)
   // 会话分区：她的家（固定）+ 正在读 + 让她读另一条
   assert.match(UI_SRC, /live2d-settings-change-session/)
   assert.match(UI_SRC, /她的家（固定）/)
   assert.match(UI_SRC, /live2d-settings-candidates/)
-  // 模型分区只读（没有 select）
+  // 模型分区可自选：provider/model 下拉 + 思考强度 + 改回跟随配置。
   const modelSection = UI_SRC.slice(UI_SRC.indexOf('function ModelSection'), UI_SRC.indexOf('function RecordsSection'))
-  assert.ok(!modelSection.includes('createElement(\'select\'') && !modelSection.includes("el('select'"))
-  assert.match(modelSection, /在会话里切换模型，下一轮生效/)
+  assert.match(modelSection, /el\('select'/)
+  assert.match(modelSection, /live2d-settings-model/)
+  assert.match(modelSection, /live2d-settings-effort/)
+  assert.match(modelSection, /跟随宿主配置/)
+  assert.match(modelSection, /settings\.patch\(\{ model \}\)/)
+  assert.match(UI_SRC, /op=companion-settings/)
 })
 
-test('设置页挂载扩展 token / 配对 / 看屏幕 / 叫醒她（桌面面板同款）', () => {
-  assert.equal((UI_SRC.match(/el\(PairingPanel, null\)/g) || []).length, 2)
-  assert.equal((UI_SRC.match(/el\(ExtensionTokenRow, null\)/g) || []).length, 2)
-  assert.equal((UI_SRC.match(/el\(ScreenToggleRow, \{ poll \}\)/g) || []).length, 2)
-  assert.equal((UI_SRC.match(/el\(WakeCompanionRow, \{ poll \}\)/g) || []).length, 2)
+test('设置页挂载扩展 token / 配对 / 看屏幕 / 叫醒她', () => {
+  assert.equal((UI_SRC.match(/el\(PairingPanel, null\)/g) || []).length, 1)
+  assert.equal((UI_SRC.match(/el\(ExtensionTokenRow, null\)/g) || []).length, 1)
+  assert.equal((UI_SRC.match(/el\(ScreenToggleRow, \{ poll \}\)/g) || []).length, 1)
+  assert.equal((UI_SRC.match(/el\(WakeCompanionRow, \{ poll \}\)/g) || []).length, 1)
   assert.match(UI_SRC, /首次打开本设置即生成/)
   assert.match(UI_SRC, /宿主会话接口超时/)
   assert.match(UI_SRC, /live2d-ext-token/)
@@ -595,10 +571,8 @@ test('普通会话行内不再有电话按钮（slot + 组件 + 纯函数都删�
   for (const slot of [
     'sidebar.session.row.leading',
     'sidebar.workspaces.session.menu.item',
-    'sidebar.session.row.hover',
     'sidebar.panellist',
     'main',
-    'shell.overlay',
   ]) {
     assert.ok(UI_SRC.includes(`'${slot}'`), `missing slot ${slot}`)
   }
@@ -618,9 +592,9 @@ test('client.js：默认 pin 她的会话（companion-state.sessionId），不 p
   assert.match(CLIENT_SRC, /pinBoundSessionEnabled = companionConfig\.pinBoundSession === true/)
   assert.match(CLIENT_SRC, /if \(result\?\.ok && pinBoundSessionEnabled\) pinCompanionSession\(sessionId\)/)
   assert.ok(!/if \(result\?\.ok\) pinCompanionSession\(sessionId\)/.test(CLIENT_SRC))
-  // 桌面同页面板 & 两个 context capture 都还在
-  assert.match(CLIENT_SRC, /panelOpen && desktop/)
-  assert.match(CLIENT_SRC, /DesktopCallPanel/)
+  // 桌面鱼窗口不再挂悬浮面板；两个 context capture 都还在
+  assert.ok(!CLIENT_SRC.includes('panelOpen && desktop'))
+  assert.ok(!CLIENT_SRC.includes('DesktopCallPanel'))
   assert.match(CLIENT_SRC, /companionClientCtx = ctx \|\| null/)
 })
 
@@ -641,18 +615,8 @@ test('B4：打开会话指向她的家；设置文案区分「她的家」与「
 })
 
 /* ------------------------------------------------------------------ */
-/* HUD + 宿主侧新增                                                     */
+/* 宿主侧新增                                                          */
 /* ------------------------------------------------------------------ */
-
-test('HUD 极小且分 ringing / active 两态', () => {
-  const hud = UI_SRC.slice(UI_SRC.indexOf('export function CallHud'), UI_SRC.indexOf('export function DesktopCallPanel'))
-  assert.match(hud, /live2d-call-hud/)
-  assert.match(hud, /pointerEvents: 'none'/)
-  assert.match(hud, /TOKENS\.live/)
-  assert.match(hud, /TOKENS\.signal/)
-  assert.match(hud, /她打来了/)
-  assert.match(hud, /callClockText/)
-})
 
 test('接听 / 拒接 action 接进共享 poll', () => {
   assert.match(SESSION_SRC, /answerCall: \(\) => post\('call', \{ action: 'answer' \}\)/)

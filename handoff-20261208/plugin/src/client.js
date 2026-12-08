@@ -33,7 +33,7 @@ import { VoicePanel } from './voice-panel.js'
 import { readVoiceMode, writeVoiceMode } from './voice-mode.js'
 import { createDesktopPresencePoll, shouldHideWebSurface } from './desktop-presence.js'
 import { createSessionAutoBind, createSessionStatusPoll } from './session-status.js'
-import { DesktopCallPanel, registerCompanionSlots } from './companion-ui.js'
+import { registerCompanionSlots } from './companion-ui.js'
 import { createVoicePlayer } from '../voice/player.js'
 import { createExpressionStore } from './motion/v3/index.js'
 import { createBehavior } from './motion/v3/behavior.js'
@@ -1913,11 +1913,9 @@ function Stage({
           try { writeVoiceMode(window.localStorage, mode) } catch {}
         },
       })) : null,
-    // R10 P2-C: the desktop panel lives in this page (never a second window).
-    // M6: the offline page has no host data to show, so the panel stays closed.
-    panelOpen && desktop && !offline
-      ? React.createElement(DesktopCallPanel, { poll: sessionStatus, onClose: onPanelClose })
-      : null,
+    // 通话 / 设置只在 DSH 的「陪伴通话」「陪伴设置」对话框里；桌面鱼窗口不再挂
+    // 悬浮面板（`panelOpen` / `onPanelClose` 仅保留给壳的状态同步）。
+
     debugHud ? React.createElement('pre', {
       ref: hudRef,
       'data-testid': 'live2d-debug-hud',

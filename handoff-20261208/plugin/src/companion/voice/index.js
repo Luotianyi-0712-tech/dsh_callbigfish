@@ -212,6 +212,7 @@ export function createVoiceEngine({
     threadHint = null,
     call = null,
     ownerReplied = null,
+    passion = 'normal',
     at,
     commit = true,
   } = {}) {
@@ -222,7 +223,7 @@ export function createVoiceEngine({
 
     const decide = act
       ? { act, reason: 'forced', threadHint }
-      : planAct({ observation, ledger: store, call, now: () => stamp, replyWindowMs: cfg.replyWindowMs })
+      : planAct({ observation, ledger: store, call, now: () => stamp, replyWindowMs: cfg.replyWindowMs, passion })
     const replies = ownerReplied === true || ownerReplied === false
       ? { replied: ownerReplied }
       : { replied: Boolean(store.lastUser?.repliedToHer) }
@@ -243,6 +244,7 @@ export function createVoiceEngine({
       digest,
       ownerReplied: replies.replied,
       call,
+      passion,
       now: () => stamp,
     })
 
@@ -379,6 +381,23 @@ export function createVoiceEngine({
     return store.setMode(mode, options)
   }
 
+  /**
+   * 陪伴设置里「自选模型」：换掉她说话的路由，下一句就生效。
+   * 只接受完整的 `{provider, model}`；`reasoningEffort` 留空表示不指定。
+   */
+  function setRoute(route = {}) {
+    const provider = typeof route?.provider === 'string' && route.provider.trim() ? route.provider.trim() : null
+    const model = typeof route?.model === 'string' && route.model.trim() ? route.model.trim() : null
+    if (!provider || !model) return { ok: false, reason: 'route-required' }
+    const effort = typeof route.reasoningEffort === 'string' && route.reasoningEffort.trim()
+      ? route.reasoningEffort.trim()
+      : null
+    cfg.provider = provider
+    cfg.model = model
+    cfg.reasoningEffort = effort
+    return { ok: true, route: { provider, model, reasoningEffort: effort } }
+  }
+
   function snapshot() {
     const ledger = store.snapshot()
     return {
@@ -414,6 +433,7 @@ export function createVoiceEngine({
     noteUser,
     noteCall,
     setMode,
+    setRoute,
     digest: (options = {}) => store.digest(options),
     snapshot,
     close,

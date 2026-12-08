@@ -38,6 +38,8 @@ export const SESSION_CIRCUIT_MS = 60_000
 export const SESSION_DISCOVER_DEFAULT = false
 export const SESSION_DISCOVER_CIRCUIT_AFTER = 1
 export const SESSION_DISCOVER_CIRCUIT_MS = 5 * 60_000
+/** 模型目录单独缓存：设置页要选模型，但它不该逼着宿主去 `list()` 会话。 */
+export const SESSION_CATALOG_CACHE_MS = 60_000
 const BIND_FILE = 'bind.json'
 const MAX_TITLE = 120
 const TIMEOUT_HISTORY = 20
@@ -207,6 +209,8 @@ export function createSessionService({
 
   let cache = null
   let cacheAt = 0
+  let catalogCache = null
+  let catalogAt = 0
   let refreshing = null
   let refreshTimer = null
   let bind = readBindFile(bindFile)
@@ -401,7 +405,8 @@ export function createSessionService({
         session: syntheticSession(id, bind.title, bind.model ? { ...bind.model, reasoningEffort: bind.reasoningEffort } : null),
         catalog: null,
         catalogUnavailable: true,
-        degraded: true,
+        // 会话发现默认关闭是设计选择，不是故障：别把它报成「接口超时」。
+        degraded: false,
         reason: discovery ? 'no-cache' : 'discover-off',
         at: now(),
       }
@@ -599,6 +604,33 @@ export function createSessionService({
     }
   }
 
+  /**
+   * 模型目录（设置页「自选模型」用）。只打 `modelCatalog()`，不碰 `list()`，
+   * 所以会话发现关闭时也能选模型；60 秒缓存，超时/失败时回落到上一份。
+   */
+  async function catalog() {
+    if (catalogCache && now() - catalogAt < SESSION_CATALOG_CACHE_MS) {
+      return { ok: true, catalog: catalogCache, catalogUnavailable: false, at: catalogAt }
+    }
+    const controller = controllerOf()
+    if (!controller || typeof controller.modelCatalog !== 'function') {
+      return { ok: true, catalog: catalogCache, catalogUnavailable: true, reason: 'catalog-unavailable', at: catalogAt }
+    }
+    const result = await runWithTimeout('modelCatalog', signal => controller.modelCatalog(signal))
+    if (!result.ok) {
+      return {
+        ok: true,
+        catalog: catalogCache,
+        catalogUnavailable: true,
+        reason: result.timeout ? 'catalog-timeout' : 'catalog-failed',
+        at: catalogAt,
+      }
+    }
+    catalogCache = normalizeCatalog(result.value)
+    catalogAt = now()
+    return { ok: true, catalog: catalogCache, catalogUnavailable: catalogCache === null, at: catalogAt }
+  }
+
   function stop() {
     if (refreshTimer) {
       clearTimeout(refreshTimer)
@@ -615,6 +647,7 @@ export function createSessionService({
     scheduleRefresh,
     invalidate,
     current,
+    catalog,
     resolveSession,
     candidates,
     bind: bindSession,

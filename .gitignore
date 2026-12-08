@@ -16,3 +16,8 @@ handoff-20261208/shell/
 shell/dist/
 shell/release/
 shell/evidence/
+
+# Ô¤ÀÀ×Ô¼ì²úÎï
+**/tools/preview/preview.js
+.tools/
+

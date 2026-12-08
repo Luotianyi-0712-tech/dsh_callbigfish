@@ -16,6 +16,8 @@ import { handleScreenOcrRequest } from './screen/ocr.js'
 import { buildMemoryBrief } from './memory/select.js'
 import { MEMORY_VERSION } from './memory/store.js'
 import { createDesktopAuth } from './bridge/desktop-auth.js'
+import { PASSION_IDS } from './src/companion/policy.js'
+import { MIN_GAP_MAX_SEC } from './src/companion/settings.js'
 import { PRESENCE_HEARTBEAT_MS, readPresenceFile, resolvePresenceFile } from './bridge/presence.js'
 import { isExtensionOrigin, normalizeVideo } from './bridge/extension-service.js'
 import { PROTOCOL_VERSION } from './shared/protocol.js'
@@ -590,6 +592,8 @@ export function createModelRoute(config = {}, deps = {}) {  const modelDir = typ
   const deviceService = deps.device || null
   // R10: persistent screen-observation toggle.
   const screenState = deps.screen || null
+  // 陪伴设置（说话间隔 / 热情程度 / 自选模型），由 index.js 注入。
+  const companionSettings = deps.settings || null
   // R10 M1: the owner's deterministic line shares the desktop bridge's bus.
   const say = createCompanionSay({ bus: deps.bus || null })
   // `op=presence` diagnostics: the heartbeat instance may be attached after the
@@ -681,19 +685,6 @@ export function createModelRoute(config = {}, deps = {}) {  const modelDir = typ
       if (!result.ok) return json(result, result.reason === 'companion-unavailable' ? 503 : 400)
       return json({ ok: true, changed: result.changed, current: result.current })
     }
-    if (op === 'companion-gap') {
-      // Companion 2.0「说话间隔」: runtime-only min gap between utterances.
-      const seconds = Number(body?.seconds ?? body?.minGapSec)
-      if (!Number.isFinite(seconds) || seconds < 0 || seconds > 3600) {
-        return json({ ok: false, reason: 'bad-seconds' }, 400)
-      }
-      const policy = companion?.policy || companion?.bridge?.policy || null
-      if (!policy || typeof policy.setMinGap !== 'function') {
-        return json({ ok: false, reason: 'companion-unavailable' }, 503)
-      }
-      const applied = policy.setMinGap(seconds)
-      return json({ ok: true, minGapSec: applied })
-    }
     if (op === 'companion-toggle') {
       const result = companionToggle(companion, body)
       if (!result.ok) return json(result, result.reason === 'companion-unavailable' ? 503 : 400)
@@ -713,6 +704,71 @@ export function createModelRoute(config = {}, deps = {}) {  const modelDir = typ
       return json({ ok: true, typing })
     }
     return json({ ok: false, reason: 'unknown-op' }, 404)
+  }
+
+  /**
+   * `GET ?op=companion-settings` —— 设置页一次拿齐：写进磁盘的设置、当前真正
+   * 生效的值、说话间隔闸门读数，以及可选模型目录。
+   */
+  async function handleCompanionSettingsGet() {
+    if (!companionSettings) return json({ ok: false, reason: 'settings-unavailable' }, 503)
+    const catalog = await companionSettings.catalog()
+    const snapshot = safeSnapshot(companion)
+    const policy = snapshot.policy && typeof snapshot.policy === 'object' ? snapshot.policy : {}
+    const route = snapshot.voice && snapshot.voice.route && typeof snapshot.voice.route === 'object'
+      ? snapshot.voice.route
+      : null
+    return json({
+      ok: true,
+      settings: companionSettings.get(),
+      effective: {
+        minGapSec: Number.isFinite(policy.minGapSec) ? policy.minGapSec : 0,
+        passion: PASSION_IDS.includes(policy.passion) ? policy.passion : 'normal',
+        model: route && route.provider && route.model
+          ? { provider: String(route.provider), model: String(route.model), reasoningEffort: route.reasoningEffort ?? null }
+          : null,
+      },
+      gate: {
+        lastSpokenAt: Number.isFinite(policy.lastSpokenAt) ? policy.lastSpokenAt : null,
+        nextSpeakAt: Number.isFinite(policy.nextSpeakAt) ? policy.nextSpeakAt : 0,
+        gapRemainingMs: Number.isFinite(policy.gapRemainingMs) ? policy.gapRemainingMs : 0,
+      },
+      catalog: catalog.catalog || null,
+      catalogUnavailable: catalog.catalogUnavailable === true,
+      catalogReason: catalog.reason || null,
+    })
+  }
+
+  /**
+   * `POST ?op=companion-settings` —— 写设置并立刻生效（说话间隔 / 热情程度 /
+   * 模型）。`model: null` 表示改回跟随宿主配置。
+   */
+  async function handleCompanionSettingsPost(request) {
+    if (!companionSettings) return json({ ok: false, reason: 'settings-unavailable' }, 503)
+    if (!companionOriginOk(request)) return json({ ok: false, reason: 'cross-origin' }, 403)
+    const parsed = await readJsonBody(request, COMPANION_JSON_MAX_BODY)
+    if (!parsed.ok) return json({ ok: false, reason: parsed.reason }, 400)
+    const body = parsed.body
+    if (body.minGapSec !== undefined) {
+      const seconds = Number(body.minGapSec)
+      if (!Number.isFinite(seconds) || seconds < 0 || seconds > MIN_GAP_MAX_SEC) {
+        return json({ ok: false, reason: 'bad-seconds' }, 400)
+      }
+    }
+    if (body.passion !== undefined && body.passion !== null && !PASSION_IDS.includes(body.passion)) {
+      return json({ ok: false, reason: 'bad-passion' }, 400)
+    }
+    if (body.model !== undefined && body.model !== null) {
+      const provider = typeof body.model?.provider === 'string' ? body.model.provider.trim() : ''
+      const model = typeof body.model?.model === 'string' ? body.model.model.trim() : ''
+      if (!provider || !model) return json({ ok: false, reason: 'bad-model' }, 400)
+    }
+    const result = await companionSettings.patch({
+      ...(body.minGapSec === undefined ? {} : { minGapSec: Number(body.minGapSec) }),
+      ...(body.passion === undefined ? {} : { passion: body.passion }),
+      ...(body.model === undefined ? {} : { model: body.model }),
+    })
+    return json(result, result.ok === false ? 400 : 200)
   }
 
   /**
@@ -1241,9 +1297,10 @@ export function createModelRoute(config = {}, deps = {}) {  const modelDir = typ
       if (op === 'plan') return handlePlan(request)
       if (op === 'memory') return handleMemoryPost(request)
       if (op === 'voice') return handleVoicePost(request)
-      if (op === 'companion-mute' || op === 'companion-scene' || op === 'companion-gap' || op === 'companion-toggle' || op === 'companion-input') {
+      if (op === 'companion-mute' || op === 'companion-scene' || op === 'companion-toggle' || op === 'companion-input') {
         return handleCompanionPost(request, op)
       }
+      if (op === 'companion-settings') return handleCompanionSettingsPost(request)
       // §5: the deterministic stage probe works with or without the companion
       // runtime (it only needs the cue bus).
       if (op === 'companion-say') return handleCompanionSayPost(request)
@@ -1269,6 +1326,7 @@ export function createModelRoute(config = {}, deps = {}) {  const modelDir = typ
     if (request.method !== 'GET') return new Response('method not allowed', { status: 405 })
     const op = url.searchParams.get('op') || 'model3'
     if (op === 'companion-state') return handleCompanionState(url)
+    if (op === 'companion-settings') return handleCompanionSettingsGet()
     // §1: heartbeat diagnostics that never need a credential.
     if (op === 'presence') return handlePresenceGet()
     // R10 P2 (§P2-A/B): bound Session + call, for the DSH-side UI.

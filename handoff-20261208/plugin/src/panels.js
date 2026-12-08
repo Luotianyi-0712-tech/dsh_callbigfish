@@ -228,39 +228,6 @@ function fmtClock(ms) {
   }
 }
 
-function countOf(source, keys) {
-  for (const key of keys) {
-    if (Number.isFinite(source?.[key])) return source[key]
-  }
-  return null
-}
-
-/**
- * Speaking budget for the panel: the policy snapshot is the source of truth,
- * but a partially ready runtime may expose the windows in a couple of shapes,
- * so the panel reads what exists instead of inventing numbers.
- */
-export function companionBudgetRows(snapshot) {
-  const budget = snapshot?.budget || snapshot?.policy || {}
-  const windows = budget.windows || {}
-  const rows = []
-  const tenMin = countOf(windows, ['tenMin', 'last10Min', 'speak10Min']) ?? countOf(budget, ['speakLast10Min', 'last10Min'])
-  const hour = countOf(windows, ['hour', 'lastHour']) ?? countOf(budget, ['speakLastHour', 'lastHour', 'textLastHour'])
-  const day = countOf(windows, ['day', 'lastDay']) ?? countOf(budget, ['speakLastDay', 'lastDay'])
-  if (tenMin != null) rows.push(['10 分钟', tenMin])
-  if (hour != null) rows.push(['1 小时', hour])
-  if (day != null) rows.push(['今天', day])
-  if (rows.length === 0) {
-    const limits = [
-      Number.isFinite(budget.speakPer10Min) ? `10 分钟 ≤ ${budget.speakPer10Min}` : null,
-      Number.isFinite(budget.speakPerHour) ? `1 小时 ≤ ${budget.speakPerHour}` : null,
-      Number.isFinite(budget.speakPerDay) ? `今天 ≤ ${budget.speakPerDay}` : null,
-    ].filter(Boolean)
-    if (limits.length) rows.push(['预算', limits.join(' · ')])
-  }
-  return rows
-}
-
 export function CompanionPanel({ open, onClose }) {
   const [snapshot, setSnapshot] = React.useState(null)
   const [error, setError] = React.useState('')
@@ -302,14 +269,11 @@ export function CompanionPanel({ open, onClose }) {
 
   if (!open) return null
   const snap = snapshot || {}
-  const policy = snap.policy || snap.budget || {}
   const queue = snap.queue || {}
   const screen = snap.screen || {}
   const browser = snap.browser || {}
   const music = snap.music || null
   const lastSpeech = snap.lastSpeech || null
-  const muted = Number.isFinite(policy.mutedUntil) && policy.mutedUntil > Date.now()
-  const budgetRows = companionBudgetRows(snap)
   const status = COMPANION_STATUS_LABEL[snap.status] || snap.status || '未知'
 
   return React.createElement('section', {
@@ -317,19 +281,13 @@ export function CompanionPanel({ open, onClose }) {
     'data-enabled': String(snap.enabled !== false),
     'data-status': snap.status || 'unknown',
     'data-queue': String(queue.length || 0),
-    'data-muted': String(muted),
     style: PANEL_STYLE,
   },
   React.createElement(CloseButton, { onClose }),
   React.createElement('h3', { style: H }, '🎬 陪你看屏幕'),
   React.createElement('div', { style: ROW },
     React.createElement('span', { style: MUTED }, '状态'),
-    React.createElement('span', null, `${status}${muted ? ' · 静音中' : ''}`)),
-  budgetRows.length
-    ? React.createElement('div', { style: ROW },
-      React.createElement('span', { style: MUTED }, '说话预算'),
-      React.createElement('span', null, budgetRows.map(([label, value]) => `${label} ${value}`).join(' · ')))
-    : null,
+    React.createElement('span', null, status)),
   React.createElement('div', { style: ROW },
     React.createElement('span', { style: MUTED }, '队列'),
     React.createElement('span', null, `${queue.length || 0}/${queue.max || 0}${Number.isFinite(queue.ttlMs) ? ` · TTL ${Math.round(queue.ttlMs / 1000)}s` : ''}`)),

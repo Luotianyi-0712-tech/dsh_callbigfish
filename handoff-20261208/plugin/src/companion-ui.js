@@ -3,17 +3,15 @@
  *
  * 两个面（一个 `sidebar.panellist` 入口对应一个 `main` 页面）：
  *   - 陪伴通话（`live2d-call`）   —— 点开就是打电话：connecting(1500ms) →
- *                                   iris（信号闪现 460ms + 横条揭示 600ms）→ live，
- *                                   页面上零设置。
+ *                                   iris（鱼本体信号条纹乱码 → 在桌宠位置成体）→ live，
+ *                                   页面上零设置。通话的一切 UI 都只在这个对话框里。
  *   - 陪伴设置（`live2d-call-settings`）—— 会话 / 模型 / 说话 / 看屏幕 / 配对 / 扩展 token / 最近通话。
  *
  * 其它 seat：
  *   - `sidebar.session.row.leading`        已绑定会话的 16px 陪伴徽标
  *   - `sidebar.workspaces.session.menu.item` 「⋯」里的设为陪伴会话 / 开始 / 挂断
- *   - `sidebar.session.row.hover`          陪伴状态一行
- *   - `shell.overlay`                      极小的通话 HUD
  *
- * 设计令牌冻结在 {@link TOKENS}；动效 120 / 220 / 700 / 1060 / 1200ms，全部尊重
+ * 设计令牌冻结在 {@link TOKENS}；动效 120 / 220 / 1100ms，全部尊重
  * `prefers-reduced-motion`。镜头 / 设置图标是内联 SVG（24 网格、stroke 1.7、round
  * cap/join、currentColor）；大肥鱼本体用系统 emoji 🐳（不手画、不引图片）。
  *
@@ -22,6 +20,10 @@
  * 从不自己累加秒数。
  */
 import { callClockText } from '../bridge/companion-status.js'
+import { CALL_FX_MS, CALL_STAGE_CSS, playCallFx } from './call-fx.js'
+
+// 舞台接通特效的 CSS 由 `call-fx.js` 定义，这里只做转出（旧测试与桌面侧引用）。
+export { CALL_STAGE_CSS }
 
 const React = typeof require === 'function' ? require('react') : null
 
@@ -46,19 +48,19 @@ export const TOKENS = Object.freeze({
   ok: '#3DDC84',
 })
 
-/** 接通瞬间两段：信号条纹闪现 → 横条揭示（都算在 `iris` 相位里）。 */
-export const CALL_GLITCH_MS = 460
-export const CALL_REVEAL_MS = 600
+/** 接通瞬间两段（鱼本体的信号条纹乱码 → 成体）由 `call-fx.js` 定义。 */
+export const CALL_GLITCH_MS = 620
+export const CALL_REVEAL_MS = 480
 
-/** 动效时长（ms）：hover / panel / iris（闪现 + 揭示）/ ring loop。 */
-export const MOTION = Object.freeze({ hover: 120, panel: 220, iris: CALL_GLITCH_MS + CALL_REVEAL_MS, ring: 1200 })
+/** 动效时长（ms）：hover / panel / iris（= 接通特效全长）/ ring loop。 */
+export const MOTION = Object.freeze({ hover: 120, panel: 220, iris: CALL_FX_MS, ring: 1200 })
 
 export const FONT = '"PingFang SC", "Microsoft YaHei", -apple-system, sans-serif'
 
 /** 通话页状态机常量（导出给测试与桌面侧复用）。 */
 export const CALL_FLOOR_MS = 1500
 export const CALL_FLOOR_REDUCED_MS = 300
-export const CALL_IRIS_MS = MOTION.iris
+export const CALL_IRIS_MS = CALL_FX_MS
 export const CALL_TIMEOUT_MS = 12_000
 /** 挂断后点「再打一次」时，宿主可能还停在 ended 一小会儿。 */
 export const CALL_RESTART_GRACE_MS = 2_000
@@ -239,13 +241,12 @@ export function WhaleMark({ size = 96, color = TOKENS.signal, title = '' } = {})
 /* 纯函数：状态 → 文案 / 徽标 / 相位（Node 可测）                        */
 /* ------------------------------------------------------------------ */
 
-/** Which badge a session row shows: `'companion'`, `'call'`, or null. */
+/** 会话行前的徽标：只表示「她在读这条聊天」。通话状态只在通话对话框里显示。 */
 export function badgeFor(status, sessionId) {
   if (!status || status.bound !== true) return null
   const boundId = status.session?.sessionId || status.call?.sessionId || null
   if (!boundId || boundId !== sessionId) return null
-  const state = status.call?.state || 'idle'
-  return state === 'active' || state === 'ringing' ? 'call' : 'companion'
+  return 'companion'
 }
 
 /**
@@ -383,20 +384,8 @@ export function callPhaseFor({
 }
 
 /**
- * `iris` 内部的第二层时间线：先信号闪现（glitch），再横条揭示（reveal）。
- * 纯函数；`irisStartedAt` 是首次进入 iris 的本地时刻（0 = 还没记到）。
- */
-export function callRevealSeg({ phase = '', irisStartedAt = 0, now = 0, glitchMs = CALL_GLITCH_MS } = {}) {
-  if (phase !== 'iris') return null
-  const elapsed = Number.isFinite(irisStartedAt) && irisStartedAt > 0 && Number.isFinite(now)
-    ? Math.max(0, now - irisStartedAt)
-    : 0
-  return elapsed < glitchMs ? 'glitch' : 'reveal'
-}
-
-/**
- * 宿主已经 `active` 时，本地把 `iris` 撑满 glitch+reveal 再落到 `live`，
- * 避免慢一拍的状态帧把揭示动画截断。reduced motion 直接瞬切。
+ * 宿主已经 `active` 时，本地把 `iris` 撑满整段接通特效再落到 `live`，
+ * 避免慢一拍的状态帧把乱码 / 成体动画截断。reduced motion 直接瞬切。
  */
 export function holdIrisPhase(phase, { irisStartedAt = 0, now = 0, reducedMotion = false, irisMs = CALL_IRIS_MS } = {}) {
   if (phase !== 'live') return phase
@@ -405,11 +394,10 @@ export function holdIrisPhase(phase, { irisStartedAt = 0, now = 0, reducedMotion
   return now - irisStartedAt < irisMs ? 'iris' : 'live'
 }
 
-/** 该相位是否让舞台让位（connecting 藏 / reveal 段才放出来）。 */
-export function callPhaseDataset(phase, { reveal = false } = {}) {
-  if (reveal) return 'active'
-  if (phase === 'connecting' || phase === 'iris') return 'connecting'
-  if (phase === 'live') return 'active'
+/** 该相位下舞台的 dataset：connecting 藏起来，iris / live 交给接通特效与常态。 */
+export function callPhaseDataset(phase) {
+  if (phase === 'connecting') return 'connecting'
+  if (phase === 'iris' || phase === 'live') return 'active'
   return ''
 }
 
@@ -436,58 +424,8 @@ export function callBarLabel(call) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 纯函数：说话 / 静音 / 场景 / 热情（陪伴设置「说话」分区）             */
+/* 纯函数：说话 / 静音 / 热情（陪伴设置「说话」分区）                     */
 /* ------------------------------------------------------------------ */
-
-const BUDGET_WINDOWS = Object.freeze({
-  tenMin: { id: 'tenMin', label: '10 分钟', used: ['tenMin', 'last10Min', 'speakLast10Min'], limit: ['speakPer10Min'] },
-  hour: { id: 'hour', label: '1 小时', used: ['hour', 'lastHour', 'speakLastHour', 'textLastHour'], limit: ['speakPerHour', 'textPerHour'] },
-  day: { id: 'day', label: '今天', used: ['day', 'lastDay', 'speakLastDay'], limit: ['speakPerDay'] },
-})
-
-function firstNumber(source, keys) {
-  if (!source || typeof source !== 'object') return null
-  for (const key of keys) {
-    if (Number.isFinite(source[key])) return source[key]
-  }
-  return null
-}
-
-/**
- * 「说话量」三行读数：10 分钟 / 1 小时 / 今天 的上限与已用。
- *
- * 数据来自 `GET op=companion-state` 的 `policy`（= 宿主 `policy.snapshot()`：
- * `windows` 是已用条数，`limits` 是配置上限；老 payload 里上限也可能平铺）。
- * 读不到就返回空数组，由调用方显示安静的空态。
- */
-export function speechBudgetRows(source) {
-  const policy = source?.policy && typeof source.policy === 'object'
-    ? source.policy
-    : (source?.budget && typeof source.budget === 'object' ? source.budget : source || {})
-  const windows = policy.windows && typeof policy.windows === 'object' ? policy.windows : {}
-  const limits = policy.limits && typeof policy.limits === 'object' ? policy.limits : {}
-  const rows = []
-  for (const spec of Object.values(BUDGET_WINDOWS)) {
-    const used = firstNumber(windows, spec.used) ?? firstNumber(policy, spec.used)
-    const limit = firstNumber(limits, spec.limit) ?? firstNumber(policy, spec.limit)
-    if (used == null && limit == null) continue
-    rows.push({ id: spec.id, label: spec.label, used, limit })
-  }
-  return rows
-}
-
-/** 预算条的填充百分比（没有上限时 0）。 */
-export function budgetMeterPercent(row) {
-  if (!row || !Number.isFinite(row.used) || !Number.isFinite(row.limit) || row.limit <= 0) return 0
-  return Math.max(0, Math.min(100, Math.round((row.used / row.limit) * 100)))
-}
-
-/** `3 / 6` 或 `3 条`。 */
-export function budgetLine(row) {
-  if (!row) return '—'
-  const used = Number.isFinite(row.used) ? String(row.used) : '—'
-  return Number.isFinite(row.limit) ? `${used} / ${row.limit}` : `${used} 条`
-}
 
 /** 静音剩余文案（`未静音` / `静音中 · 还需 12 分`）。 */
 export function muteRemainingText(mutedUntil, { now = Date.now() } = {}) {
@@ -535,24 +473,21 @@ export function quietHoursLines(source) {
 }
 
 /**
- * 热情档位：安静 / 正常 / 热情（本轮只读，后端还没有旋钮）。
- *
- * TODO(companion-2.0)：下一轮接入时把档位映射到 policy 的 speakPer10Min /
- * speakPerHour / speakPerDay（安静 ≈ 1/3 预算，热情 ≈ 1.5 倍）并在这里加写入
- * 接口；本轮只读，别在前端伪造 POST。
+ * 热情档位：安静 / 正常 / 热情。写 `op=companion-settings`，宿主持久化并立刻生效：
+ *  - 安静：只在被叫到时才开口；
+ *  - 正常：按画面强度自然插话；
+ *  - 热情：主动开口的门槛更低，语气也更热络。
+ * 三档都受「说话间隔」约束，热情档不会绕过它。
  */
 export const PASSION_TIERS = Object.freeze([
   Object.freeze({ id: 'quiet', label: '安静', hint: '只在被叫到时才开口' }),
-  Object.freeze({ id: 'normal', label: '正常', hint: '按预算和场景自然插话' }),
-  Object.freeze({ id: 'warm', label: '热情', hint: '更主动地陪聊（下一轮接入）' }),
+  Object.freeze({ id: 'normal', label: '正常', hint: '按画面强度自然插话' }),
+  Object.freeze({ id: 'warm', label: '热情', hint: '更主动，话也更多' }),
 ])
 
-/** 「下一轮接入」说明——后端旋钮还没有，别伪造写接口。 */
-export const PASSION_LOCK_NOTE = '下一轮接入：会映射到 10 分钟 / 1 小时 / 今天的说话预算'
-
 /**
- * 说话间隔预设（Companion 2.0）：两次主动开口之间的最小间隔，运行时生效。
- * 0 = 关闭（默认高亮）；重启回到宿主配置的 `minGapSec`（默认 0）。
+ * 说话间隔预设：两次开口之间至少隔多久。宿主闸门强制执行（模型调用前后各查一次），
+ * 写进 `companion-settings.json`，重启不丢。
  */
 export const SPEECH_GAP_PRESETS = Object.freeze([
   Object.freeze({ seconds: 0, label: '关闭' }),
@@ -560,6 +495,7 @@ export const SPEECH_GAP_PRESETS = Object.freeze([
   Object.freeze({ seconds: 30, label: '30 秒' }),
   Object.freeze({ seconds: 60, label: '1 分钟' }),
   Object.freeze({ seconds: 180, label: '3 分钟' }),
+  Object.freeze({ seconds: 300, label: '5 分钟' }),
 ])
 
 /** 当前生效的说话间隔（秒）：宿主没给 / 非法值都回落到 0（关闭）。 */
@@ -569,18 +505,20 @@ export function speechGapSeconds(policy) {
   return Number.isFinite(value) && value > 0 ? value : 0
 }
 
+/** 距离下次最早能开口还剩几秒（0 = 现在就能说）。 */
+export function gapRemainingSeconds(gate, { now = Date.now() } = {}) {
+  const next = Number(gate?.nextSpeakAt)
+  if (!Number.isFinite(next) || next <= 0) return 0
+  return Math.max(0, Math.ceil((next - now) / 1000))
+}
+
 const GAP_ACTIVE = { ...PILL, borderColor: 'rgba(87,215,242,.55)', color: TOKENS.signal, background: 'rgba(87,215,242,.10)' }
 
-/**
- * 当前热情档：静音 / 安静时段 → `quiet`，其余 → `normal`（`warm` 尚无写入通道）。
- * `locked: true` 表示只读展示。
- */
-export function passionTierFor(source, { now = Date.now() } = {}) {
+/** 当前热情档（宿主 `policy.passion`；读不到按「正常」）。 */
+export function passionTierFor(source) {
   const policy = source?.policy && typeof source.policy === 'object' ? source.policy : source || {}
-  const quiet = policy.quiet === true
-    || (Number.isFinite(policy.quietUntil) && policy.quietUntil > now)
-    || muteIsActive(policy, { now })
-  return { current: quiet ? 'quiet' : 'normal', locked: true, writable: false }
+  const id = typeof policy.passion === 'string' ? policy.passion : 'normal'
+  return { current: PASSION_TIERS.some(tier => tier.id === id) ? id : 'normal' }
 }
 
 /* ------------------------------------------------------------------ */
@@ -588,19 +526,6 @@ export function passionTierFor(source, { now = Date.now() } = {}) {
 /* ------------------------------------------------------------------ */
 
 const STYLE_ID = 'fatfish-companion-ui-style'
-
-/**
- * 通话期舞台：connecting 藏起来（blur + 微缩），iris 的 reveal 段由
- * `data-fatfish-call-reveal="1"` 触发横条揭示（clip-path + filter），
- * 结束后回到 active 常态。位置/transform 全程不动，只做视觉聚合。
- */
-export const CALL_STAGE_CSS = [
-  '#live2d-fatfish-stage{will-change:opacity,filter,clip-path}',
-  `html[data-fatfish-call="connecting"] #live2d-fatfish-stage{opacity:0!important;filter:blur(6px)!important;transform:scale(.98)!important;clip-path:inset(0);transition:opacity ${MOTION.panel}ms ease,filter ${MOTION.panel}ms ease,transform ${MOTION.panel}ms ease!important}`,
-  'html[data-fatfish-call="active"] #live2d-fatfish-stage{opacity:1;transform:none;transition:none!important}',
-  `html[data-fatfish-call="active"][data-fatfish-call-reveal="1"] #live2d-fatfish-stage{animation:fatfish-call-reveal ${CALL_REVEAL_MS}ms cubic-bezier(.2,.72,.24,1) both!important}`,
-  '@keyframes fatfish-call-reveal{0%{clip-path:inset(48% 0 48% 0);filter:blur(8px) brightness(1.6) saturate(0)}55%{clip-path:inset(18% 0 18% 0);filter:blur(3px) brightness(1.2) saturate(.65)}100%{clip-path:inset(0 0 0 0);filter:blur(0) brightness(1) saturate(1)}}',
-].join('\n')
 
 function styleSheet() {
   return [
@@ -612,22 +537,10 @@ function styleSheet() {
     '@keyframes fatfish-live{0%,100%{opacity:1}50%{opacity:.35}}',
     // 连接期：图标上缓慢扫过的横向扫描线。
     '@keyframes fatfish-scan{0%{transform:translateY(-26px);opacity:0}18%{opacity:.75}82%{opacity:.75}100%{transform:translateY(26px);opacity:0}}',
-    // 信号闪现：整层快速衰减 + 3–4 条高亮带上下位移 + 文案 RGB 错位闪两下。
-    '@keyframes fatfish-glitch-out{0%{opacity:.92}14%{opacity:.32}32%{opacity:.86}52%{opacity:.22}72%{opacity:.55}100%{opacity:0}}',
-    '@keyframes fatfish-glitch-band{0%{transform:translateY(-12px)}50%{transform:translateY(14px)}100%{transform:translateY(-12px)}}',
-    '@keyframes fatfish-glitch-rgb{0%,100%{text-shadow:2px 0 rgba(255,92,122,.5),-2px 0 rgba(87,215,242,.5)}50%{text-shadow:-2px 0 rgba(255,92,122,.45),2px 0 rgba(87,215,242,.45)}}',
     `.fatfish-call-ring{position:absolute;inset:0;border-radius:999px;border:1px solid ${TOKENS.signal};opacity:0;animation:fatfish-ring ${MOTION.ring}ms ease-out infinite}`,
     '.fatfish-call-ring--2{animation-delay:400ms}',
     '.fatfish-call-ring--3{animation-delay:800ms}',
     '.fatfish-call-scan{position:absolute;left:12px;right:12px;top:50%;height:1px;background:linear-gradient(90deg,transparent,rgba(87,215,242,.7),transparent);animation:fatfish-scan 2600ms ease-in-out infinite;pointer-events:none}',
-    '.fatfish-call-glitch{position:absolute;inset:0;z-index:3;pointer-events:none;mix-blend-mode:screen;animation:fatfish-glitch-out 480ms ease-out forwards}',
-    '.fatfish-call-glitch::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(87,215,242,.16) 0 1px,transparent 1px 3px)}',
-    '.fatfish-call-glitch-band{position:absolute;left:0;right:0;height:6px;background:rgba(87,215,242,.2);box-shadow:0 0 14px rgba(87,215,242,.3);animation:fatfish-glitch-band 520ms ease-in-out infinite}',
-    '.fatfish-call-glitch-band--1{animation-delay:50ms}',
-    '.fatfish-call-glitch-band--2{animation-delay:150ms}',
-    '.fatfish-call-glitch-band--3{animation-delay:240ms}',
-    '.fatfish-call-glitch-band--4{animation-delay:330ms}',
-    '.fatfish-call-rgb{animation:fatfish-glitch-rgb 200ms steps(2,end) 2}',
     '.fatfish-call-dots span{display:inline-block;width:4px;height:4px;border-radius:999px;background:#57D7F2;margin-inline-start:3px;animation:fatfish-dot 1200ms ease-in-out infinite}',
     '.fatfish-call-dots span:nth-child(2){animation-delay:160ms}',
     '.fatfish-call-dots span:nth-child(3){animation-delay:320ms}',
@@ -637,13 +550,10 @@ function styleSheet() {
     '.fatfish-btn:hover:not(:disabled){background:rgba(255,255,255,.08)}',
     '.fatfish-btn-solid:hover:not(:disabled){filter:brightness(1.08)}',
     '.fatfish-scroll{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}',
+    // 鱼本体的接通特效（乱码 → 成体）与接通前隐藏，网页 / 桌面壳共用一份。
     CALL_STAGE_CSS,
     '@media (prefers-reduced-motion: reduce){',
-    '.fatfish-pulse,.fatfish-call-ring,.fatfish-call-scan,.fatfish-call-glitch,.fatfish-call-glitch-band,.fatfish-call-rgb,.fatfish-call-dots span,.fatfish-call-bar,.fatfish-call-dot{animation:none!important}',
-    '.fatfish-call-glitch{display:none!important}',
-    'html[data-fatfish-call="connecting"] #live2d-fatfish-stage{filter:none!important;transform:none!important;transition:none!important;clip-path:none!important}',
-    'html[data-fatfish-call="active"] #live2d-fatfish-stage{transition:none!important;filter:none!important}',
-    'html[data-fatfish-call="active"][data-fatfish-call-reveal="1"] #live2d-fatfish-stage{animation:none!important;clip-path:none!important;filter:none!important}',
+    '.fatfish-pulse,.fatfish-call-ring,.fatfish-call-scan,.fatfish-call-dots span,.fatfish-call-bar,.fatfish-call-dot{animation:none!important}',
     '}',
   ].join('\n')
 }
@@ -734,13 +644,24 @@ function StageBackdrop({ children }) {
   }, children)
 }
 
-/** 信号闪现期的 4 条高亮带：固定位置/高度，避免 250ms 重渲染时随机乱跳。 */
-const GLITCH_BANDS = Object.freeze([
-  Object.freeze({ top: 13, height: 7 }),
-  Object.freeze({ top: 36, height: 12 }),
-  Object.freeze({ top: 58, height: 6 }),
-  Object.freeze({ top: 79, height: 10 }),
-])
+/** 通话对话框：一块居中的卡片，鱼在它后面的桌宠位置，不进卡片。 */
+const CALL_CARD = {
+  position: 'relative',
+  width: '100%',
+  maxWidth: 380,
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  gap: 18,
+  padding: '26px 24px 24px',
+  borderRadius: 20,
+  background: 'rgba(16,31,49,.92)',
+  border: `1px solid ${TOKENS.line}`,
+  boxShadow: '0 18px 48px rgba(0,0,0,.42)',
+  backdropFilter: 'blur(10px)',
+  boxSizing: 'border-box',
+  textAlign: 'center',
+}
 
 function ConnectingStage({ phase, hostState, onAnswer, onDecline, onCancel }) {
   const iris = phase === 'iris'
@@ -748,17 +669,7 @@ function ConnectingStage({ phase, hostState, onAnswer, onDecline, onCancel }) {
   return el('div', {
     'data-testid': 'live2d-call-connecting',
     'data-fatfish-call-phase': phase,
-    style: {
-      position: 'relative',
-      flex: '1 1 auto',
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 34,
-      minHeight: 0,
-      padding: '24px 20px 40px',
-    },
+    style: CALL_CARD,
   },
   el('div', {
     'aria-hidden': 'true',
@@ -768,7 +679,6 @@ function ConnectingStage({ phase, hostState, onAnswer, onDecline, onCancel }) {
   el('span', { className: 'fatfish-call-ring fatfish-call-ring--2' }),
   el('span', { className: 'fatfish-call-ring fatfish-call-ring--3' }),
   el('span', {
-    className: iris ? 'fatfish-call-rgb' : undefined,
     style: {
       position: 'relative',
       display: 'grid',
@@ -785,13 +695,12 @@ function ConnectingStage({ phase, hostState, onAnswer, onDecline, onCancel }) {
   iris ? null : el('span', { className: 'fatfish-call-scan', 'aria-hidden': 'true' }),
   el(VideoCallIcon, { size: 28, color: iris ? TOKENS.ok : TOKENS.signal }))),
   el('div', {
-    style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, textAlign: 'center' },
+    style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 },
   },
   el('div', {
     'data-testid': 'live2d-call-caption',
     'aria-live': 'polite',
-    className: iris ? 'fatfish-call-rgb' : undefined,
-    style: { display: 'flex', alignItems: 'center', gap: 2, font: `500 14px/1.5 ${FONT}`, color: TOKENS.text, letterSpacing: 0.2 },
+    style: { display: 'flex', alignItems: 'center', gap: 2, font: `600 15px/1.5 ${FONT}`, color: TOKENS.text, letterSpacing: 0.2 },
   },
   el('span', null, iris ? '已接通' : (ringing ? '她打来了…' : '正在接通 大肥鱼…')),
   iris || ringing
@@ -799,8 +708,8 @@ function ConnectingStage({ phase, hostState, onAnswer, onDecline, onCancel }) {
     : el('span', { className: 'fatfish-call-dots', 'aria-hidden': 'true' }, el('span'), el('span'), el('span'))),
   el('div', {
     style: { font: `12px/1.6 ${FONT}`, color: TOKENS.muted },
-  }, iris ? '信号不稳，正在把她接过来' : (ringing ? '接起来就能听到她' : '她马上就来'))),
-  el('div', { style: { display: 'flex', gap: 10, alignItems: 'center', marginTop: 6 } },
+  }, iris ? '信号接入中，她正在显形' : (ringing ? '接起来就能听到她' : '她马上就来'))),
+  el('div', { style: { display: 'flex', gap: 10, alignItems: 'center' } },
     ringing
       ? el('button', {
         type: 'button',
@@ -824,19 +733,11 @@ function ConnectingStage({ phase, hostState, onAnswer, onDecline, onCancel }) {
         onClick: onCancel,
         className: 'fatfish-btn',
         style: { ...PILL, color: TOKENS.muted },
-      }, '取消')),
-  // 信号条纹层：只在 iris 挂载，480ms 后自己淡完（纯 CSS，无 canvas）。
-  iris
-    ? el('div', { className: 'fatfish-call-glitch', 'aria-hidden': 'true' },
-      ...GLITCH_BANDS.map((band, index) => el('span', {
-        key: `band-${index}`,
-        className: `fatfish-call-glitch-band fatfish-call-glitch-band--${index + 1}`,
-        style: { top: `${band.top}%`, height: band.height },
-      })))
-    : null)
+      }, '取消')))
 }
 
-function CallBar({ status, phase, busy, onHangup, onOpenConversation, onRedial }) {
+/** 通话中 / 已挂断 / 没接通：一块卡片，状态 + 计时 + 她刚说的那句 + 按钮。 */
+function CallBar({ status, phase, busy, line, onHangup, onOpenConversation, onRedial }) {
   const call = status?.call || {}
   const live = phase === 'live'
   const timer = callBarTimerText(call)
@@ -846,44 +747,45 @@ function CallBar({ status, phase, busy, onHangup, onOpenConversation, onRedial }
     'data-testid': 'live2d-call-bar',
     'data-fatfish-call-state': call.state || 'idle',
     className: 'fatfish-call-bar',
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 12,
-      width: '100%',
-      maxWidth: 760,
-      margin: '10px auto 0',
-      padding: '7px 10px 7px 14px',
-      borderRadius: 14,
-      background: 'rgba(16,31,49,.92)',
-      border: `1px solid ${TOKENS.line}`,
-      boxShadow: '0 8px 24px rgba(0,0,0,.28)',
-      backdropFilter: 'blur(10px)',
-      boxSizing: 'border-box',
-    },
+    style: { ...CALL_CARD, gap: 14, alignItems: 'stretch', textAlign: 'left' },
   },
-  el('span', {
-    'aria-hidden': 'true',
-    className: live ? 'fatfish-call-dot' : undefined,
-    style: { width: 8, height: 8, borderRadius: 999, background: dot, flex: '0 0 auto' },
-  }),
-  el('span', {
-    'data-testid': 'live2d-call-timer',
-    style: { ...NUMS, font: `600 13px/1.4 ${FONT}`, color: live ? TOKENS.text : TOKENS.muted, minWidth: 52 },
-  }, timer),
-  el('span', { style: { width: 1, height: 14, background: TOKENS.line, flex: '0 0 auto' } }),
-  el('span', {
+  el('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
+    el('span', {
+      'aria-hidden': 'true',
+      className: live ? 'fatfish-call-dot' : undefined,
+      style: { width: 8, height: 8, borderRadius: 999, background: dot, flex: '0 0 auto' },
+    }),
+    el('span', {
+      style: { font: `600 14px/1.4 ${FONT}`, color: live ? TOKENS.text : TOKENS.muted },
+    }, phase === 'timeout' ? '没能接通' : callBarLabel(call)),
+    el('span', {
+      'data-testid': 'live2d-call-timer',
+      style: { ...NUMS, marginLeft: 'auto', font: `600 14px/1.4 ${FONT}`, color: live ? TOKENS.text : TOKENS.muted },
+    }, timer)),
+  el('div', {
     style: {
-      flex: '1 1 auto',
-      minWidth: 0,
+      font: `12px/1.5 ${FONT}`,
+      color: TOKENS.muted,
       overflow: 'hidden',
       textOverflow: 'ellipsis',
       whiteSpace: 'nowrap',
-      font: `12px/1.5 ${FONT}`,
-      color: TOKENS.muted,
     },
-  }, `${phase === 'timeout' ? '没能接通' : callBarLabel(call)} · 大肥鱼${sessionTitle ? ` · ${sessionTitle}` : ''}`),
-  el('span', { style: { display: 'flex', alignItems: 'center', gap: 8, flex: '0 0 auto' } },
+  }, sessionTitle ? `大肥鱼 · ${sessionTitle}` : '大肥鱼'),
+  el('div', {
+    'data-testid': 'live2d-call-line',
+    'aria-live': 'polite',
+    style: {
+      minHeight: 44,
+      padding: '10px 12px',
+      borderRadius: 12,
+      background: 'rgba(255,255,255,.04)',
+      border: `1px solid ${TOKENS.line}`,
+      font: `13px/1.6 ${FONT}`,
+      color: line ? TOKENS.text : TOKENS.muted,
+      wordBreak: 'break-word',
+    },
+  }, line || (live ? '她在听。你说话，她会接。' : '—')),
+  el('div', { style: { display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end' } },
     live || phase === 'iris'
       ? el('button', {
         type: 'button',
@@ -916,20 +818,11 @@ function CallBar({ status, phase, busy, onHangup, onOpenConversation, onRedial }
 function EmptyCallState({ onOpenSettings }) {
   return el('div', {
     'data-testid': 'live2d-call-empty',
-    style: {
-      flex: '1 1 auto',
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 18,
-      padding: '24px 20px 56px',
-      textAlign: 'center',
-    },
+    style: CALL_CARD,
   },
-  el('div', { style: { opacity: 0.5, color: TOKENS.signal } }, el(WhaleMark, { size: 96 })),
+  el('div', { style: { opacity: 0.5, color: TOKENS.signal } }, el(WhaleMark, { size: 72 })),
   el('div', { style: { display: 'grid', gap: 6 } },
-    el('div', { style: { font: `500 15px/1.5 ${FONT}`, color: TOKENS.text } }, '还没有可读的聊天'),
+    el('div', { style: { font: `600 15px/1.5 ${FONT}`, color: TOKENS.text } }, '还没有可读的聊天'),
     el('div', { style: { font: `12px/1.6 ${FONT}`, color: TOKENS.muted } }, '挑一条聊天让她读；她的对话固定写在「大肥鱼·陪伴」。')),
   el('button', {
     type: 'button',
@@ -948,8 +841,9 @@ function EmptyCallState({ onOpenSettings }) {
  * `main` key `live2d-call`：点开就是打电话。
  *
  * 进页自动开呼（host 已绑定、且不在 active/ringing）；本地 connecting 至少
- * 1500ms（reduced 300ms），host active 后 iris：信号闪现 460ms → 舞台横条揭示
- * 600ms → live 通话条。页面上没有任何设置；未绑定给安静空态。
+ * 1500ms（reduced 300ms），host active 后进入 iris：鱼本体播一段信号条纹乱码
+ * （620ms）再在桌宠位置成体（480ms），随后落到 live 卡片。页面上没有任何设置；
+ * 未绑定给安静空态。
  */
 export function CallPanelPage({ poll, onOpenSettings, onOpenConversation }) {
   const status = useCompanionStatus(poll)
@@ -961,8 +855,10 @@ export function CallPanelPage({ poll, onOpenSettings, onOpenConversation }) {
   const [settled, setSettled] = React.useState(false)
   const [cancelled, setCancelled] = React.useState(false)
   const dialedRef = React.useRef(false)
-  // 首次进入 iris 的本地时刻：glitch / reveal 两段都以它为 0 点。
+  // 首次进入 iris 的本地时刻：接通特效以它为 0 点。
   const irisAtRef = React.useRef(0)
+  // 她在通话里说的最近一句（`op=companion-state` 的 `lastSpeech`）。
+  const { snapshot } = useCompanionSnapshot(true)
 
   const hostState = status?.call?.state || 'idle'
   const bound = status?.bound === true
@@ -997,7 +893,6 @@ export function CallPanelPage({ poll, onOpenSettings, onOpenConversation }) {
         irisMs: reduced ? 0 : CALL_IRIS_MS,
       })
   const phase = holdIrisPhase(basePhase, { irisStartedAt, now, reducedMotion: reduced })
-  const revealSeg = callRevealSeg({ phase, irisStartedAt, now })
 
   React.useEffect(() => {
     if (phase !== 'iris') {
@@ -1013,23 +908,24 @@ export function CallPanelPage({ poll, onOpenSettings, onOpenConversation }) {
     else if (phase === 'connecting' || phase === 'iris') setSettled(false)
   }, [phase])
 
-  // 舞台：connecting 藏起来；iris 的 reveal 段用 data-fatfish-call-reveal
-  // 触发横条揭示；live 停在 active 常态。位置不动，只做视觉聚合。
+  // 舞台：connecting 藏起来；进入 iris 的那一刻给鱼本体播「信号条纹乱码 → 成体」，
+  // 之后停在 active 常态。位置不动，只做视觉聚合。
   React.useEffect(() => {
     if (typeof document === 'undefined') return
     const root = document.documentElement
-    const reveal = revealSeg === 'reveal'
-    const key = reveal ? 'active' : callPhaseDataset(phase)
+    const key = callPhaseDataset(phase)
     if (key) root.dataset.fatfishCall = key
     else delete root.dataset.fatfishCall
-    if (reveal) root.dataset.fatfishCallReveal = '1'
-    else delete root.dataset.fatfishCallReveal
-  }, [phase, revealSeg])
+  }, [phase])
+
+  React.useEffect(() => {
+    if (phase !== 'iris') return
+    playCallFx({ reducedMotion: reduced })
+  }, [phase, reduced])
 
   React.useEffect(() => () => {
     if (typeof document === 'undefined') return
     delete document.documentElement.dataset.fatfishCall
-    delete document.documentElement.dataset.fatfishCallReveal
   }, [])
 
   useCompanionStyles()
@@ -1068,11 +964,13 @@ export function CallPanelPage({ poll, onOpenSettings, onOpenConversation }) {
     setOpenError(ok ? '' : '打开会话失败')
   }
 
+  const line = typeof snapshot?.lastSpeech?.text === 'string' ? snapshot.lastSpeech.text.trim() : ''
+
   const body = (() => {
     if (phase === 'boot') {
       return el('div', {
         'data-testid': 'live2d-call-boot',
-        style: { flex: '1 1 auto', display: 'grid', placeItems: 'center', color: TOKENS.muted, font: `12px/1.6 ${FONT}` },
+        style: { ...CALL_CARD, color: TOKENS.muted, font: `12px/1.6 ${FONT}` },
       }, '正在准备通话…')
     }
     if (phase === 'empty') return el(EmptyCallState, { onOpenSettings })
@@ -1085,34 +983,31 @@ export function CallPanelPage({ poll, onOpenSettings, onOpenConversation }) {
         onCancel: cancel,
       })
     }
-    return el('div', {
-      style: { flex: '1 1 auto', display: 'flex', flexDirection: 'column', alignItems: 'center', minHeight: 0, width: '100%' },
-    },
-    el(CallBar, {
-      status,
-      phase,
-      busy: busy !== '',
-      onHangup: hangup,
-      onRedial: redial,
-      onOpenConversation: openConversation,
-    }),
-    openError
-      ? el('div', {
-        role: 'alert',
-        'data-testid': 'live2d-call-open-error',
-        style: {
-          alignSelf: 'center',
-          marginTop: 8,
-          padding: '4px 12px',
-          borderRadius: 999,
-          background: 'rgba(255,92,122,.14)',
-          border: '1px solid rgba(255,92,122,.35)',
-          color: '#FFB4AD',
-          font: `11px/1.5 ${FONT}`,
-        },
-      }, openError)
-      : null,
-    el('div', { style: { flex: '1 1 auto' } }))
+    return el('div', { style: { display: 'grid', gap: 10, width: '100%', maxWidth: 380 } },
+      el(CallBar, {
+        status,
+        phase,
+        busy: busy !== '',
+        line,
+        onHangup: hangup,
+        onRedial: redial,
+        onOpenConversation: openConversation,
+      }),
+      openError
+        ? el('div', {
+          role: 'alert',
+          'data-testid': 'live2d-call-open-error',
+          style: {
+            justifySelf: 'center',
+            padding: '4px 12px',
+            borderRadius: 999,
+            background: 'rgba(255,92,122,.14)',
+            border: '1px solid rgba(255,92,122,.35)',
+            color: '#FFB4AD',
+            font: `11px/1.5 ${FONT}`,
+          },
+        }, openError)
+        : null)
   })()
 
   return el('div', {
@@ -1129,15 +1024,17 @@ export function CallPanelPage({ poll, onOpenSettings, onOpenConversation }) {
       minHeight: 0,
       display: 'flex',
       flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '24px 20px',
       boxSizing: 'border-box',
       overflow: 'hidden',
       color: TOKENS.text,
       font: `13px/1.6 ${FONT}`,
     },
   },
-  phase === 'connecting' || phase === 'iris' || phase === 'boot' || phase === 'empty'
-    ? el(StageBackdrop, null)
-    : null,
+  // 整页都有底色：接通后不再露出宿主面板的白底。
+  el(StageBackdrop, null),
   body)
 }
 
@@ -1260,20 +1157,70 @@ async function postCompanion(op, body) {
   }
 }
 
-function SpeechSection({ poll }) {
+/**
+ * 陪伴设置（`op=companion-settings`）：写进磁盘的三项 + 当前真正生效的值 +
+ * 说话间隔闸门读数 + 可选模型目录。整页共用一个 2 秒轮询。
+ */
+function useCompanionSettings(enabled = true) {
+  const [view, setView] = React.useState({ data: null, error: '', at: 0 })
+  const [busy, setBusy] = React.useState('')
+  const load = React.useCallback(async () => {
+    if (typeof fetch !== 'function') {
+      setView({ data: null, error: 'offline', at: Date.now() })
+      return
+    }
+    try {
+      const response = await fetch('/api/live2d-fatfish?op=companion-settings', { credentials: 'same-origin', cache: 'no-store' })
+      const body = await response.json().catch(() => null)
+      if (!response.ok || !body || body.ok === false) {
+        setView({ data: null, error: body?.reason || `http-${response.status}`, at: Date.now() })
+        return
+      }
+      setView({ data: body, error: '', at: Date.now() })
+    } catch (error) {
+      setView({ data: null, error: String(error?.message || error), at: Date.now() })
+    }
+  }, [])
+  React.useEffect(() => {
+    if (!enabled) return undefined
+    void load()
+    const timer = setInterval(() => { void load() }, 2000)
+    if (typeof timer.unref === 'function') timer.unref()
+    return () => clearInterval(timer)
+  }, [enabled, load])
+  const patch = React.useCallback(async (body) => {
+    setBusy(Object.keys(body || {})[0] || 'patch')
+    const result = await postCompanion('companion-settings', body)
+    setBusy('')
+    await load()
+    return result
+  }, [load])
+  return { ...view, busy, reload: load, patch }
+}
+
+function SpeechSection({ poll, settings }) {
   const { snapshot, error: snapshotError, reload } = useCompanionSnapshot(true)
   const [busy, setBusy] = React.useState('')
   const [notice, setNotice] = React.useState('')
   const [error, setError] = React.useState('')
+  const [now, setNow] = React.useState(() => Date.now())
   const status = useCompanionStatus(poll)
   const policy = snapshot?.policy && typeof snapshot.policy === 'object' ? snapshot.policy : {}
-  const gapSeconds = speechGapSeconds(policy)
-  const budgetRows = speechBudgetRows(snapshot)
-  const tier = passionTierFor(policy)
+  const gapSeconds = speechGapSeconds(settings.data?.effective || policy)
+  const gapLeft = gapRemainingSeconds(settings.data?.gate, { now })
+  const tier = passionTierFor(settings.data?.effective || policy)
   const quietHours = quietHoursLines(snapshot)
   const screen = snapshot?.screen || {}
   const browser = snapshot?.browser || {}
   const muted = muteIsActive(policy)
+
+  // 倒计时每秒走一格（间隔是硬规则，用户要能看见它真的在走）。
+  React.useEffect(() => {
+    if (gapLeft <= 0) return undefined
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    if (typeof timer.unref === 'function') timer.unref()
+    return () => clearInterval(timer)
+  }, [gapLeft > 0])
 
   const act = async (kind, op, body) => {
     setBusy(kind)
@@ -1285,48 +1232,81 @@ function SpeechSection({ poll }) {
     else setNotice('已同步')
     void reload()
   }
+  const save = async (kind, body, okText) => {
+    setError('')
+    setNotice('')
+    const result = await settings.patch(body)
+    if (!result.ok) setError(result.reason || '保存失败')
+    else setNotice(okText)
+    void reload()
+    return result
+  }
 
   return el(Section, { id: 'speech', title: '说话', hint: '她什么时候开口' },
-    budgetRows.length
-      ? el('div', { 'data-testid': 'live2d-speech-budget', style: { display: 'grid', gap: 8 } },
-        el('div', { style: { font: `11px/1.4 ${FONT}`, color: TOKENS.muted } }, '说话量（宿主预算）'),
-        ...budgetRows.map(row => el('div', {
-          key: row.id,
-          'data-budget': row.id,
-          style: { display: 'grid', gap: 5 },
-        },
-        el('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 10, font: `12px/1.4 ${FONT}` } },
-          el('span', { style: { color: TOKENS.muted } }, row.label),
-          el('span', { style: { ...NUMS, color: TOKENS.text } }, budgetLine(row))),
-        el('div', {
-          'aria-hidden': 'true',
-          style: { height: 4, borderRadius: 999, background: 'rgba(255,255,255,.08)', overflow: 'hidden' },
-        }, el('div', {
-          style: {
-            width: `${budgetMeterPercent(row)}%`,
-            height: '100%',
-            borderRadius: 999,
-            background: budgetMeterPercent(row) >= 90 ? TOKENS.live : TOKENS.signal,
-            transition: `width ${MOTION.panel}ms ease`,
-          },
-        })))))
-      : el('div', { style: { font: `11px/1.5 ${FONT}`, color: TOKENS.muted } },
-        '宿主还没给出说话预算读数（她的运行时可能没起来）。'),
+    el(LabelRow, {
+      label: '说话间隔',
+      hint: gapSeconds > 0
+        ? (gapLeft > 0 ? `她下次最早 ${gapLeft} 秒后开口` : '她现在可以开口')
+        : '两次开口之间至少隔多久（0 = 不限制）',
+    },
+    ...SPEECH_GAP_PRESETS.map(item => {
+      const active = gapSeconds === item.seconds
+      return el('button', {
+        key: item.seconds,
+        type: 'button',
+        'data-testid': `live2d-speech-gap-${item.seconds}`,
+        'data-active': active ? 'true' : 'false',
+        disabled: settings.busy !== '',
+        onClick: () => { void save('gap', { minGapSec: item.seconds }, `说话间隔已设为 ${item.label}`) },
+        className: 'fatfish-btn',
+        style: active ? GAP_ACTIVE : (settings.busy ? { ...PILL, ...PILL_DISABLED } : PILL),
+      }, item.label)
+    })),
 
-    el(LabelRow, { label: '说话间隔', hint: '两次开口之间至少隔多久（运行时生效）' },
-      ...SPEECH_GAP_PRESETS.map(item => {
-        const active = gapSeconds === item.seconds
+    el('div', { 'data-testid': 'live2d-speech-passion', style: { display: 'grid', gap: 7 } },
+      el('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 10 } },
+        el('span', { style: { font: `12px/1.4 ${FONT}`, color: TOKENS.text } }, '热情程度'),
+        el('span', { style: { font: `11px/1.4 ${FONT}`, color: TOKENS.muted } },
+          PASSION_TIERS.find(item => item.id === tier.current)?.hint || '')),
+      el('div', {
+        role: 'group',
+        'aria-label': '热情程度',
+        style: {
+          display: 'grid',
+          gridTemplateColumns: 'repeat(3, 1fr)',
+          gap: 4,
+          padding: 3,
+          borderRadius: 10,
+          border: `1px solid ${TOKENS.line}`,
+          background: 'rgba(255,255,255,.03)',
+        },
+      },
+      ...PASSION_TIERS.map(item => {
+        const active = item.id === tier.current
         return el('button', {
-          key: item.seconds,
+          key: item.id,
           type: 'button',
-          'data-testid': `live2d-speech-gap-${item.seconds}`,
+          'data-tier': item.id,
           'data-active': active ? 'true' : 'false',
-          disabled: busy !== '',
-          onClick: () => act('gap', 'companion-gap', { seconds: item.seconds }),
+          'aria-pressed': active ? 'true' : 'false',
+          disabled: settings.busy !== '',
+          title: item.hint,
+          onClick: () => { void save('passion', { passion: item.id }, `热情程度已设为「${item.label}」`) },
           className: 'fatfish-btn',
-          style: active ? GAP_ACTIVE : (busy ? { ...PILL, ...PILL_DISABLED } : PILL),
+          style: {
+            padding: '6px 8px',
+            borderRadius: 8,
+            border: 'none',
+            background: active ? 'rgba(87,215,242,.16)' : 'transparent',
+            color: active ? TOKENS.signal : TOKENS.muted,
+            font: `${active ? 600 : 400} 12px/1.3 ${FONT}`,
+            cursor: settings.busy ? 'not-allowed' : 'pointer',
+            opacity: settings.busy && !active ? 0.55 : 1,
+          },
         }, item.label)
       })),
+      el('div', { style: { font: `11px/1.5 ${FONT}`, color: 'rgba(143,169,198,.75)' } },
+        '三档都受说话间隔约束：热情只会让她更想开口，不会让她插队。')),
 
     el(LabelRow, { label: '静音', hint: muteRemainingText(policy.mutedUntil, { now: Date.now() }) },
       el('button', {
@@ -1383,47 +1363,6 @@ function SpeechSection({ poll }) {
           disabled: busy !== '',
           onChange: next => act('browser', 'companion-toggle', { browser: next }),
         }))),
-
-    el('div', { 'data-testid': 'live2d-speech-passion', style: { display: 'grid', gap: 7 } },
-      el('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 10 } },
-        el('span', { style: { font: `11px/1.4 ${FONT}`, color: TOKENS.muted } }, '热情程度'),
-        el('span', { style: { font: `11px/1.4 ${FONT}`, color: TOKENS.muted } }, '只读')),
-      el('div', {
-        role: 'group',
-        'aria-label': '热情程度（只读）',
-        style: {
-          display: 'grid',
-          gridTemplateColumns: 'repeat(3, 1fr)',
-          gap: 4,
-          padding: 3,
-          borderRadius: 10,
-          border: `1px solid ${TOKENS.line}`,
-          background: 'rgba(255,255,255,.03)',
-        },
-      },
-      ...PASSION_TIERS.map(item => {
-        const active = item.id === tier.current
-        return el('button', {
-          key: item.id,
-          type: 'button',
-          'data-tier': item.id,
-          'data-active': active ? 'true' : 'false',
-          'aria-disabled': item.id === tier.current ? 'false' : 'true',
-          disabled: !active,
-          title: item.hint,
-          style: {
-            padding: '5px 8px',
-            borderRadius: 8,
-            border: 'none',
-            background: active ? 'rgba(87,215,242,.16)' : 'transparent',
-            color: active ? TOKENS.signal : TOKENS.muted,
-            font: `${active ? 600 : 400} 12px/1.3 ${FONT}`,
-            cursor: active ? 'default' : 'not-allowed',
-            opacity: active ? 1 : 0.55,
-          },
-        }, item.label)
-      })),
-      el('div', { style: { font: `11px/1.5 ${FONT}`, color: 'rgba(143,169,198,.75)' } }, PASSION_LOCK_NOTE)),
 
     error ? el('div', { role: 'alert', style: { font: `11px/1.5 ${FONT}`, color: '#FFB4AD' } }, error) : null,
     notice ? el('div', { 'data-testid': 'live2d-speech-notice', style: { font: `11px/1.5 ${FONT}`, color: TOKENS.ok } }, notice) : null,
@@ -1529,20 +1468,100 @@ function SessionSection({ poll, status, pins }) {
     error ? el('div', { role: 'alert', style: { font: `11px/1.5 ${FONT}`, color: '#FFB4AD' } }, error) : null)
 }
 
-function ModelSection({ status }) {
-  const session = status?.session || null
-  const model = session?.model || null
-  return el(Section, { id: 'model', title: '模型', hint: '只读' },
-    el('div', { style: { display: 'grid', gap: 6 } },
-      el(LabelRow, { label: '模型', hint: '' },
-        el('span', { style: { font: `12px/1.4 ${FONT}`, color: TOKENS.text } },
-          model ? `${model.provider || '—'} · ${model.model || '—'}` : '跟随会话')),
-      el(LabelRow, { label: '思考强度', hint: '' },
-        el('span', { style: { font: `12px/1.4 ${FONT}`, color: TOKENS.text } }, session?.reasoningEffort || '默认'))),
+/** 模型：自选她说话用的模型（写 `op=companion-settings`，下一句就生效）。 */
+function ModelSection({ settings }) {
+  const [notice, setNotice] = React.useState('')
+  const [error, setError] = React.useState('')
+  const data = settings.data
+  const catalog = data?.catalog || null
+  const current = data?.effective?.model || null
+  const options = []
+  for (const group of Array.isArray(catalog?.groups) ? catalog.groups : []) {
+    for (const model of Array.isArray(group.models) ? group.models : []) {
+      options.push({
+        provider: group.id,
+        id: model.id,
+        name: model.name || model.id,
+        group: group.name || group.id,
+        efforts: Array.isArray(model.reasoning?.efforts) ? model.reasoning.efforts : [],
+      })
+    }
+  }
+  const keyOf = (provider, model) => `${provider}::${model}`
+  const currentKey = current ? keyOf(current.provider, current.model) : ''
+  const selected = options.find(option => keyOf(option.provider, option.id) === currentKey) || null
+  const efforts = selected?.efforts || []
+
+  const save = async (model) => {
+    setError('')
+    setNotice('')
+    const result = await settings.patch({ model })
+    if (!result.ok) setError(result.reason || '保存失败')
+    else setNotice(model ? `她现在用 ${model.model}` : '已改回跟随宿主配置')
+  }
+
+  const SELECT = {
+    minHeight: 28,
+    maxWidth: 260,
+    padding: '4px 8px',
+    borderRadius: 8,
+    border: `1px solid ${TOKENS.line}`,
+    background: 'rgba(255,255,255,.05)',
+    color: TOKENS.text,
+    font: `12px/1.3 ${FONT}`,
+    cursor: settings.busy ? 'not-allowed' : 'pointer',
+  }
+
+  return el(Section, { id: 'model', title: '模型', hint: current ? '自选' : '跟随宿主配置' },
+    el(LabelRow, { label: '她用的模型', hint: '说话、接话都走这个模型' },
+      el('select', {
+        'data-testid': 'live2d-settings-model',
+        value: currentKey,
+        disabled: settings.busy !== '' || options.length === 0,
+        onChange: event => {
+          const value = event.target.value
+          if (!value) { void save(null); return }
+          const [provider, model] = value.split('::')
+          const option = options.find(item => keyOf(item.provider, item.id) === value)
+          void save({
+            provider,
+            model,
+            reasoningEffort: option?.efforts.find(effort => effort.id === current?.reasoningEffort)?.id
+              || option?.efforts[0]?.id
+              || null,
+          })
+        },
+        style: SELECT,
+      },
+      el('option', { value: '' }, '跟随宿主配置'),
+      options.map(option => el('option', {
+        key: keyOf(option.provider, option.id),
+        value: keyOf(option.provider, option.id),
+      }, `${option.group} · ${option.name}`)))),
+    efforts.length
+      ? el(LabelRow, { label: '思考强度', hint: '' },
+        el('select', {
+          'data-testid': 'live2d-settings-effort',
+          value: current?.reasoningEffort || '',
+          disabled: settings.busy !== '',
+          onChange: event => {
+            void save({
+              provider: selected.provider,
+              model: selected.id,
+              reasoningEffort: event.target.value || null,
+            })
+          },
+          style: SELECT,
+        },
+        el('option', { value: '' }, '默认'),
+        efforts.map(effort => el('option', { key: effort.id, value: effort.id }, effort.name || effort.id))))
+      : null,
     el('div', { style: { font: `11px/1.5 ${FONT}`, color: TOKENS.muted } },
-      status?.catalogUnavailable
-        ? '模型目录读不到（可先在 DSH 里改）。在会话里切换，下一轮生效。'
-        : '在会话里切换模型，下一轮生效。这里只展示她当前跟随的模型。'))
+      options.length === 0
+        ? '模型目录暂时读不到（宿主没给目录），先跟随宿主配置。'
+        : '改完下一句就生效；她的会话里也会同步换成这个模型。'),
+    error ? el('div', { role: 'alert', style: { font: `11px/1.5 ${FONT}`, color: '#FFB4AD' } }, error) : null,
+    notice ? el('div', { 'data-testid': 'live2d-settings-model-notice', style: { font: `11px/1.5 ${FONT}`, color: TOKENS.ok } }, notice) : null)
 }
 
 function RecordsSection({ poll, status }) {
@@ -1581,6 +1600,7 @@ function RecordsSection({ poll, status }) {
  */
 export function CompanionSettingsPage({ poll, pins, onOpenCall }) {
   const status = useCompanionStatus(poll)
+  const settings = useCompanionSettings(true)
   if (!React || !poll) return null
 
   // 打开设置就算“看到”了未接来电：稍等一下再清红点。
@@ -1613,16 +1633,20 @@ export function CompanionSettingsPage({ poll, pins, onOpenCall }) {
   el('header', { style: { display: 'grid', gap: 5, marginBottom: 2 } },
     el('h2', { style: { margin: 0, font: `600 18px/1.4 ${FONT}`, letterSpacing: 0.4 } }, '陪伴设置'),
     el('div', { style: { font: `12px/1.6 ${FONT}`, color: TOKENS.muted } },
-      '这里的改动会立刻同步到网页与桌面上的她。通话页只负责通话。')),
+      '这里的改动立刻生效，并写进磁盘（重启不丢）。通话页只负责通话。')),
   status?.degraded
     ? el('div', { 'data-testid': 'live2d-degraded', style: { font: `12px/1.5 ${FONT}`, color: '#FFD479' } }, '宿主会话接口超时，稍后自动重试')
     : null,
   status?.missed > 0
     ? el('div', { 'data-testid': 'live2d-missed', style: { font: `12px/1.5 ${FONT}`, color: '#FFB4AD' } }, `${status.missed} 个未接来电`)
     : null,
+  settings.error
+    ? el('div', { role: 'alert', 'data-testid': 'live2d-settings-error', style: { font: `12px/1.5 ${FONT}`, color: '#FFB4AD' } },
+      `设置读不到：${settings.error}`)
+    : null,
   el(SessionSection, { poll, status, pins }),
-  el(ModelSection, { status }),
-  el(SpeechSection, { poll }),
+  el(ModelSection, { settings }),
+  el(SpeechSection, { poll, settings }),
   el('section', { 'data-section': 'screen', 'data-testid': 'live2d-settings-screen', style: CARD },
     el(ScreenToggleRow, { poll })),
   el('section', { 'data-section': 'pairing', 'data-testid': 'live2d-settings-pairing', style: CARD },
@@ -1644,22 +1668,18 @@ export function CompanionSettingsPage({ poll, pins, onOpenCall }) {
 /* 徽标 / 菜单 / hover                                                  */
 /* ------------------------------------------------------------------ */
 
-function badgeGlyph(badge) {
-  return badge === 'call'
-    ? el(VideoCallIcon, { size: 10, color: TOKENS.ok })
-    : el(WhaleMark, { size: 11, color: TOKENS.signal })
+function badgeGlyph() {
+  return el(WhaleMark, { size: 11, color: TOKENS.signal })
 }
 
 /** Idle-only leading seat: a 16 px companion avatar (never overlaps the dot). */
 export function CompanionBadge({ sessionId, poll }) {
   const status = useCompanionStatus(poll)
   useCompanionStyles()
-  const badge = badgeFor(status, sessionId)
-  if (!badge) return null
-  const inCall = badge === 'call'
+  if (badgeFor(status, sessionId) !== 'companion') return null
   return el('span', {
-    'data-fatfish-badge': badge,
-    title: inCall ? '大肥鱼正在这条会话里通话' : '大肥鱼正在读这条聊天',
+    'data-fatfish-badge': 'companion',
+    title: '大肥鱼正在读这条聊天',
     style: {
       display: 'inline-flex',
       alignItems: 'center',
@@ -1667,16 +1687,15 @@ export function CompanionBadge({ sessionId, poll }) {
       width: 16,
       height: 16,
       borderRadius: 999,
-      background: inCall ? 'rgba(61,220,132,.16)' : 'rgba(87,215,242,.12)',
-      border: `1px solid ${inCall ? 'rgba(61,220,132,.7)' : 'rgba(87,215,242,.45)'}`,
+      background: 'rgba(87,215,242,.12)',
+      border: '1px solid rgba(87,215,242,.45)',
       flex: '0 0 auto',
     },
-    className: inCall ? 'fatfish-pulse' : undefined,
-  }, badgeGlyph(badge))
+  }, badgeGlyph())
 }
 
 /** Session "⋯" menu entry: bind / start / hang up. */
-export function CompanionMenuCall({ sessionId, displayTitle, poll, pins }) {
+export function CompanionMenuCall({ sessionId, displayTitle, poll, pins, onOpenCall }) {
   const status = useCompanionStatus(poll)
   const action = menuActionFor(status, sessionId)
   if (!action || action.kind === 'none') return null
@@ -1694,7 +1713,9 @@ export function CompanionMenuCall({ sessionId, displayTitle, poll, pins }) {
       }
       return
     }
-    void poll.startCall(sessionId)
+    // 通话只在「陪伴通话」对话框里发生：开呼后直接把对话框打开。
+    await poll.startCall(sessionId)
+    try { onOpenCall?.() } catch {}
   }
   return el('button', {
     type: 'button',
@@ -1705,19 +1726,6 @@ export function CompanionMenuCall({ sessionId, displayTitle, poll, pins }) {
     className: 'fatfish-btn',
     style: { ...BTN, display: 'block', width: '100%', textAlign: 'left', background: 'transparent', border: 'none' },
   }, action.text)
-}
-
-/** Hover-card line: bound/通话 state + host timer. */
-export function CompanionHover({ sessionId, poll }) {
-  const status = useCompanionStatus(poll)
-  if (!status?.bound) return null
-  const boundId = status.session?.sessionId || status.call?.sessionId
-  if (boundId && boundId !== sessionId) return null
-  const inCall = status.call.state === 'active' || status.call.state === 'ringing'
-  return el('div', {
-    'data-fatfish-hover': status.call.state,
-    style: { padding: '4px 0', ...MUTED },
-  }, `🐟 ${callStatusText(status)}${inCall ? '' : ` · 正在读：${status.session?.title || '一条会话'}`}`)
 }
 
 /** 侧边栏「陪伴通话」图标：视频镜头 + 通话绿点 / 未接红点。 */
@@ -1777,198 +1785,6 @@ export function CompanionSettingsIcon({ size = 18, active = false }) {
     title: '陪伴设置',
     style: { display: 'inline-flex', width: size, height: size, alignItems: 'center', justifyContent: 'center' },
   }, el(SettingsIcon, { size, color: active ? TOKENS.signal : 'currentColor' }))
-}
-
-/** Compact DSH-side HUD (§3.4: never a big overlay, only while in a call). */
-export function CallHud({ poll }) {
-  const status = useCompanionStatus(poll)
-  useCompanionStyles()
-  if (!React || !status) return null
-  const state = status.call.state
-  if (state !== 'active' && state !== 'ringing') return null
-  const ringing = state === 'ringing'
-  return el('div', {
-    'data-testid': 'live2d-call-hud',
-    'data-fatfish-call-state': state,
-    style: {
-      position: 'fixed',
-      top: 10,
-      left: '50%',
-      transform: 'translateX(-50%)',
-      display: 'flex',
-      alignItems: 'center',
-      gap: 8,
-      padding: '4px 11px',
-      borderRadius: 999,
-      background: 'rgba(16,31,49,.92)',
-      border: `1px solid ${ringing ? 'rgba(87,215,242,.45)' : 'rgba(255,92,122,.45)'}`,
-      color: TOKENS.text,
-      font: `12px/1.4 ${FONT}`,
-      pointerEvents: 'none',
-      zIndex: 60,
-      boxShadow: '0 6px 20px rgba(0,0,0,.33)',
-      backdropFilter: 'blur(8px)',
-    },
-  },
-  el('span', {
-    'aria-hidden': 'true',
-    className: ringing ? 'fatfish-call-dot' : undefined,
-    style: {
-      width: 7,
-      height: 7,
-      borderRadius: 999,
-      background: ringing ? TOKENS.signal : TOKENS.live,
-      flex: '0 0 auto',
-    },
-  }),
-  el('span', { style: { color: ringing ? TOKENS.signal : TOKENS.text } }, ringing ? '她打来了' : '通话中'),
-  el('span', { style: { ...NUMS, font: `600 12px/1.4 ${FONT}` } },
-    ringing ? '…' : callClockText({ state: 'active', since: status.call.since, durationMs: status.call.durationMs })),
-  status.session?.title ? el('span', { style: MUTED }, status.session.title) : null)
-}
-
-/* ------------------------------------------------------------------ */
-/* 桌面页里的伴随面板（§P2-C，客户端别处不改）                           */
-/* ------------------------------------------------------------------ */
-
-/**
- * Desktop panel (§P2-C): the whole P2 surface inside the stage page. The middle
- * band stays transparent so the fish remains visible behind the panel.
- */
-export function DesktopCallPanel({ poll, onClose }) {
-  const status = useCompanionStatus(poll, true)
-  if (!React || !status) return null
-  const session = status.session
-  const callButton = callButtonFor(status)
-  const catalog = status.catalog
-  const models = []
-  for (const group of catalog?.groups || []) {
-    for (const model of group.models || []) models.push({ group: group.name || group.id, ...model })
-  }
-  const currentModel = session?.model?.model || ''
-  const modelInfo = models.find(item => item.id === currentModel) || null
-  const efforts = modelInfo?.reasoning?.efforts || []
-  if (currentModel && !models.some(item => item.id === currentModel)) {
-    models.push({ id: currentModel, name: currentModel, group: session?.model?.provider || '当前' })
-  }
-  const effortOptions = efforts.length
-    ? efforts
-    : (session?.reasoningEffort ? [{ id: session.reasoningEffort, name: session.reasoningEffort }] : [])
-
-  return el('div', {
-    'data-testid': 'live2d-desktop-panel',
-    'data-fatfish-panel-state': status.call.state,
-    style: {
-      position: 'fixed',
-      inset: 0,
-      zIndex: 40,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 8,
-      padding: '0 10px',
-      // The stage canvas stays visible through the middle band (P2-C), so the
-      // panel paints no full-screen backdrop and forwards clicks there.
-      background: 'transparent',
-      color: TOKENS.text,
-      font: `12px/1.6 ${FONT}`,
-      boxSizing: 'border-box',
-      pointerEvents: 'none',
-    },
-  },
-  el('div', {
-    style: {
-      display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8,
-      marginTop: 8, padding: '8px 10px', borderRadius: 12,
-      background: 'rgba(11,23,38,.95)', border: `1px solid ${TOKENS.line}`, pointerEvents: 'auto',
-    },
-  },
-  el('strong', { style: { font: `600 14px/1.4 ${FONT}` } }, `大肥鱼 · ${callStatusText(status)}`),
-  el('button', {
-    type: 'button',
-    'aria-label': '关闭面板',
-    onClick: () => onClose?.(),
-    style: { ...BTN, padding: '0 8px', background: 'transparent' },
-  }, '×')),
-  status.degraded || status.catalogUnavailable
-    ? el('div', {
-      'data-testid': 'live2d-panel-degraded',
-      style: { padding: '4px 10px', borderRadius: 10, background: 'rgba(42,36,16,.93)', color: '#FFD479', pointerEvents: 'auto', fontSize: 11 },
-    }, status.degraded ? '宿主会话接口超时，稍后自动重试' : '模型目录读不到（可先在 DSH 里改）')
-    : null,
-  el('div', {
-    style: {
-      display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap',
-      padding: '6px 10px', borderRadius: 12,
-      background: 'rgba(11,23,38,.95)', border: `1px solid ${TOKENS.line}`, pointerEvents: 'auto',
-    },
-  },
-  el('span', { style: MUTED }, session ? session.title || session.sessionId : '还没绑定会话'),
-  el('span', { style: MUTED }, session?.hostId || ''),
-  session
-    ? el('select', {
-      'data-testid': 'live2d-panel-model',
-      value: currentModel,
-      onChange: event => { void poll.selectModel(session.sessionId, null, event.target.value, session.reasoningEffort || undefined) },
-      style: { ...BTN, padding: '1px 6px' },
-    }, models.map(model => el('option', { key: model.id, value: model.id }, `${model.group} · ${model.name || model.id}`)))
-    : null,
-  session
-    ? el('select', {
-      'data-testid': 'live2d-panel-effort',
-      value: session.reasoningEffort || '',
-      onChange: event => { void poll.selectModel(session.sessionId, session.model?.provider || null, currentModel, event.target.value || undefined) },
-      style: { ...BTN, padding: '1px 6px' },
-    },
-    el('option', { value: '' }, '默认思考'),
-    effortOptions.map(effort => el('option', { key: effort.id, value: effort.id }, effort.name || effort.id)))
-    : null),
-  // Middle band: the transparent area the fish stays visible through.
-  el('div', { style: { flex: 1, minHeight: 120, pointerEvents: 'none' } }),
-  el('div', {
-    style: {
-      padding: '6px 10px', borderRadius: 12, pointerEvents: 'auto',
-      background: 'rgba(11,23,38,.95)', border: `1px solid ${TOKENS.line}`,
-    },
-  }, el(ExtensionTokenRow, null)),
-  el('div', {
-    style: {
-      padding: '6px 10px', borderRadius: 12, pointerEvents: 'auto', maxHeight: 180, overflow: 'auto',
-      background: 'rgba(11,23,38,.95)', border: `1px solid ${TOKENS.line}`,
-    },
-  }, el(PairingPanel, null)),
-  el('div', {
-    style: {
-      padding: '6px 10px', borderRadius: 12, pointerEvents: 'auto',
-      background: 'rgba(11,23,38,.95)', border: `1px solid ${TOKENS.line}`,
-    },
-  }, el(ScreenToggleRow, { poll })),
-  el('div', {
-    style: {
-      padding: '6px 10px', borderRadius: 12, pointerEvents: 'auto',
-      background: 'rgba(11,23,38,.95)', border: `1px solid ${TOKENS.line}`,
-    },
-  }, el(WakeCompanionRow, { poll })),
-  el('div', {
-    style: {
-      display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap',
-      padding: '8px 10px', marginBottom: 8, borderRadius: 12,
-      background: 'rgba(11,23,38,.95)', border: `1px solid ${TOKENS.line}`, pointerEvents: 'auto',
-    },
-  },
-  el('span', { 'data-testid': 'live2d-panel-clock', style: { ...NUMS, minWidth: 96 } }, callButton.kind === 'end'
-    ? callClockText({ state: 'active', since: status.call.since, durationMs: status.call.durationMs })
-    : '空闲'),
-  el('button', {
-    type: 'button',
-    'data-fatfish-panel-call': callButton.kind,
-    disabled: !status.bound && callButton.kind === 'start',
-    style: (!status.bound && callButton.kind === 'start') ? BTN_DISABLED : BTN,
-    onClick: () => { void (callButton.kind === 'end' ? poll.endCall() : poll.startCall()) },
-  }, callButton.text),
-  status.missed > 0
-    ? el('span', { 'data-testid': 'live2d-panel-missed', style: { color: '#FFB4AD' } }, `${status.missed} 个未接`)
-    : null,
-  el('span', { style: { ...MUTED, marginLeft: 'auto' } }, '通话记录在 DSH 侧栏面板')))
 }
 
 /* ------------------------------------------------------------------ */
@@ -2377,8 +2193,8 @@ export function registerCompanionSlots(ctx, { poll, pinBoundSession = false } = 
 
   register('sidebar.session.row.leading', { id: 'live2d-companion-mark', order: 20, inject }, CompanionBadge)
   // §companion2.0: 普通会话不再有电话按钮——只保留「⋯」里的设为陪伴会话 / 通话。
+  // 通话本身的一切 UI 只在「陪伴通话」对话框里（没有全局 HUD、没有悬浮卡）。
   register('sidebar.workspaces.session.menu.item', { id: 'live2d-companion-menu', order: 30, inject }, CompanionMenuCall)
-  register('sidebar.session.row.hover', { id: 'live2d-companion-hover', order: 30, inject }, CompanionHover)
   register('sidebar.panellist', {
     id: 'live2d-call',
     order: 20,
@@ -2393,5 +2209,4 @@ export function registerCompanionSlots(ctx, { poll, pinBoundSession = false } = 
     inject,
   }, CompanionSettingsIcon)
   register('main', { key: 'live2d-call-settings', inject }, CompanionSettingsPage)
-  register('shell.overlay', { id: 'live2d-call-hud', order: 45, inject }, CallHud)
 }

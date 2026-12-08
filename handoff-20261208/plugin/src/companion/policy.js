@@ -57,6 +57,15 @@ export const DND_FACT_KEYS = Object.freeze([
   'screenShared',
 ])
 
+/**
+ * 热情程度（陪伴设置里可写）：
+ *  - `quiet`  只在被叫到时才开口（不主动搭话）；
+ *  - `normal` 按观察强度与预算自然插话；
+ *  - `warm`   更主动：主动开口的门槛更低，语气也更热络。
+ * 说话间隔（`minGapSec`）对三档一视同仁，热情档不会绕过它。
+ */
+export const PASSION_IDS = Object.freeze(['quiet', 'normal', 'warm'])
+
 export const POLICY_DEFAULTS = Object.freeze({
   speakPer10Min: 3,
   speakPerHour: 6,
@@ -64,6 +73,8 @@ export const POLICY_DEFAULTS = Object.freeze({
   // Companion 2.0「说话间隔」: 两次主动开口之间的最小间隔（秒）。0 = 关闭。
   // 预算管的是「单位时间说几句」，这个管的是「别一直连珠炮」。
   minGapSec: 0,
+  // 热情程度：陪伴设置可写，持久化在 companion-settings.json。
+  passion: 'normal',
   textPerHour: 12,
   quietHours: ['23:30-08:00'],
   duplicateHashHours: 24,
@@ -153,6 +164,7 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
     speakPerDay: positiveOr(flat.speakPerDay, POLICY_DEFAULTS.speakPerDay),
     textPerHour: positiveOr(flat.textPerHour, POLICY_DEFAULTS.textPerHour),
     minGapSec: clamp(finiteOr(flat.minGapSec, POLICY_DEFAULTS.minGapSec), 0, 3600),
+    passion: PASSION_IDS.includes(flat.passion) ? flat.passion : POLICY_DEFAULTS.passion,
     duplicateHashHours: positiveOr(flat.duplicateHashHours, POLICY_DEFAULTS.duplicateHashHours),
     topicCooldownMin: positiveOr(flat.topicCooldownMin, POLICY_DEFAULTS.topicCooldownMin),
     ignored2QuietMin: positiveOr(flat.ignored2QuietMin, POLICY_DEFAULTS.ignored2QuietMin),
@@ -381,11 +393,15 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
     const stamp = Number.isFinite(at) ? at : clock()
     prune(stamp)
     const intensity = clamp(finiteOr(obs?.intensity, 5), 0, 10)
-    const chance = clamp(Math.round(pSpeak + (intensity - 5) * 8), 10, 95)
+    const chance = cfg.passion === 'warm'
+      ? 95
+      : clamp(Math.round(pSpeak + (intensity - 5) * 8), 10, 95)
     const tier = chanceTier(chance)
     const blocked = reason => ({ ok: false, reason, chance, tier, waitUntil: null })
 
     if (isMuted(stamp)) return { ...blocked('muted'), waitUntil: mutedUntil }
+    // 「安静」档：不主动搭话，只有他开口（reply）才说话。
+    if (cfg.passion === 'quiet') return blocked('passion-quiet')
     const dndKey = activeDndKey(stamp)
     if (dndKey) return blocked(`dnd:${dndKey}`)
     const quiet = quietUntil(stamp)
@@ -481,6 +497,10 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
     const speakHour = countWithin(HOUR, stamp)
     const speakDay = countWithin(DAY, stamp)
     const textHour = countWithin(HOUR, stamp)
+    // 「下次最早能开口」：间隔闸门的绝对时刻（0 = 现在就能说）。
+    const nextSpeakAt = cfg.minGapSec > 0 && Number.isFinite(lastSpokenAt)
+      ? lastSpokenAt + cfg.minGapSec * 1000
+      : 0
     return {
       speak10Min,
       speakHour,
@@ -524,6 +544,9 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
       })(),
       lastSpokenAt,
       minGapSec: cfg.minGapSec,
+      passion: cfg.passion,
+      nextSpeakAt,
+      gapRemainingMs: Math.max(0, nextSpeakAt - stamp),
       lastSpeechText,
       lastHash,
       lastObservationAt,
@@ -549,10 +572,19 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
     return next
   }
 
+  /** 热情程度（`quiet` / `normal` / `warm`）；未知档位保持原值。 */
+  function setPassion(tier) {
+    if (!PASSION_IDS.includes(tier)) return cfg.passion
+    cfg.passion = tier
+    return cfg.passion
+  }
+
   return {
     setDnd,
     getDnd,
     setMinGap,
+    setPassion,
+    passion: () => cfg.passion,
     noteUserActivity,
     canDeliver,
     canSpeak,

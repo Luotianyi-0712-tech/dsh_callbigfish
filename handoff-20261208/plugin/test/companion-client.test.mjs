@@ -34,7 +34,6 @@ import {
   isCompanionLine,
   shouldRenderWebOverlay,
 } from '../src/client.js'
-import { companionBudgetRows } from '../src/panels.js'
 
 const CLIENT_SRC = readFileSync(fileURLToPath(new URL('../src/client.js', import.meta.url)), 'utf8')
 const PANELS_SRC = readFileSync(fileURLToPath(new URL('../src/panels.js', import.meta.url)), 'utf8')
@@ -226,17 +225,6 @@ test('desktop online hides the Web overlay (existing handover, unchanged)', () =
   assert.equal(shouldRenderWebOverlay({ desktopConnected: false, desktopKnown: true }), true)
 })
 
-test('CompanionPanel state helpers read a partial runtime without inventing numbers', () => {
-  const rows = companionBudgetRows({
-    budget: { windows: { tenMin: 2, hour: 4, day: 7 } },
-  })
-  assert.deepEqual(rows, [['10 分钟', 2], ['1 小时', 4], ['今天', 7]])
-  // A snapshot that only carries the configured limits shows limits, not fake counts.
-  const limits = companionBudgetRows({ policy: { speakPer10Min: 3, speakPerHour: 6, speakPerDay: 30 } })
-  assert.deepEqual(limits, [['预算', '10 分钟 ≤ 3 · 1 小时 ≤ 6 · 今天 ≤ 30']])
-  assert.deepEqual(companionBudgetRows(null), [])
-})
-
 test('client.js wiring: companion poll, main priority, no screen runtime', () => {
   // AC11 also guards this, but the overlay contract belongs with AC9.
   assert.doesNotMatch(CLIENT_SRC, /from '\.\/screen-runtime\.js'/, 'the screen runtime import must be gone')
@@ -248,6 +236,9 @@ test('client.js wiring: companion poll, main priority, no screen runtime', () =>
   assert.doesNotMatch(CLIENT_SRC, /ScreenPanel/)
   assert.match(PANELS_SRC, /export function CompanionPanel/)
   assert.match(PANELS_SRC, /live2d-companion-panel/)
+  // 说话宿主预算不再出现在任何面板里。
+  assert.ok(!PANELS_SRC.includes('companionBudgetRows'))
+  assert.ok(!PANELS_SRC.includes('说话预算'))
 })
 
 /* ------------------------------------------------------------------ */
