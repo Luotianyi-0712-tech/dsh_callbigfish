@@ -21,3 +21,9 @@ shell/evidence/
 **/tools/preview/preview.js
 .tools/
 
+
+# 扩展是 Chrome 实际加载的目录，改动必须可追溯
+!handoff-20261208/outer/ext/
+!handoff-20261208/outer/ext/**
+handoff-20261208/outer/*
+!handoff-20261208/outer/ext/

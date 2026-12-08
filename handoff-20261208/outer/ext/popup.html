@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>大肥鱼陪看桥</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1524;
+      --card: #12233a;
+      --line: #1e3554;
+      --text: #e8f1ff;
+      --muted: #8fa6c4;
+      --accent: #58b4ff;
+      --ok: #4ade80;
+      --bad: #ff6b6b;
+      --warn: #ffb020;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 340px;
+      padding: 14px 14px 10px;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.5 "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+    }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .brand { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .whale {
+      flex: none;
+      display: block;
+      font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
+      font-size: 20px;
+      line-height: 1;
+    }
+    h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .3px; }
+    .badge {
+      flex: none;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      background: #0e1c2f;
+    }
+    .badge.ok { color: var(--ok); border-color: #22543a; background: #0d2419; }
+    .badge.bad { color: var(--bad); border-color: #5a2630; background: #2a1218; }
+    .badge.warn { color: var(--warn); border-color: #5a451a; background: #241c0d; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 9px 11px;
+      margin-bottom: 10px;
+    }
+    .row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+    .row + .row { margin-top: 2px; }
+    .row span { color: var(--muted); }
+    .row b { font-weight: 600; font-variant-numeric: tabular-nums; }
+    .detail { margin: 7px 0 0; color: var(--muted); font-size: 12px; min-height: 18px; }
+    .detail.bad { color: var(--bad); }
+    .detail.warn { color: var(--warn); }
+    .detail.ok { color: var(--ok); }
+    .switch { display: flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; margin-bottom: 10px; }
+    .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .track {
+      width: 34px; height: 19px; border-radius: 999px;
+      background: #22374f; border: 1px solid var(--line);
+      position: relative; transition: background .15s ease;
+      flex: none;
+    }
+    .knob {
+      position: absolute; top: 2px; left: 2px; width: 13px; height: 13px;
+      border-radius: 50%; background: #8fa6c4; transition: transform .15s ease, background .15s ease;
+    }
+    .switch input:checked + .track { background: #1c4f7a; border-color: #2f6f9f; }
+    .switch input:checked + .track .knob { transform: translateX(15px); background: var(--accent); }
+    .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .switch-text { color: var(--text); }
+    .switch-text small { color: var(--muted); margin-left: 3px; }
+    form { margin: 0; }
+    label.field { display: block; margin-bottom: 6px; }
+    label.field > span { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+    input[type="text"], input[type="password"] {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: #0d1b2d;
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+    }
+    input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(88, 180, 255, .18); }
+    .hint { margin: 5px 0 8px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+    .hint.warn { color: var(--warn); }
+    .hint.ok { color: var(--ok); }
+    .link {
+      background: none;
+      border: 0;
+      padding: 0;
+      color: var(--accent);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: underline;
+    }
+    .link:hover { background: none; color: #8ccdff; }
+    .actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+    button[type="submit"] {
+      font: inherit;
+      font-weight: 600;
+      padding: 6px 16px;
+      border-radius: 7px;
+      border: 1px solid #2f6f9f;
+      background: #1c4f7a;
+      color: #eaf5ff;
+      cursor: pointer;
+    }
+    button[type="submit"]:hover { background: #23618f; }
+    .saved { color: var(--ok); font-size: 12px; min-height: 16px; }
+    footer { margin-top: 11px; padding-top: 8px; border-top: 1px solid var(--line); color: #6d84a2; font-size: 11px; line-height: 1.5; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="whale" aria-hidden="true">🐳</span>
+      <h1>大肥鱼陪看桥</h1>
+    </div>
+    <span id="badge" class="badge">读取中</span>
+  </header>
+
+  <section class="card" aria-live="polite">
+    <div class="row"><span>最近成功</span><b id="lastOk">—</b></div>
+    <div class="row"><span>最近失败</span><b id="lastFail">—</b></div>
+    <p id="detail" class="detail">正在读取状态…</p>
+  </section>
+
+  <label class="switch" for="enabled">
+    <input type="checkbox" id="enabled">
+    <span class="track" aria-hidden="true"><span class="knob"></span></span>
+    <span class="switch-text">上报开关<small id="switchState">已开启</small></span>
+  </label>
+
+  <form id="form" autocomplete="off">
+    <label class="field"><span>接口地址</span>
+      <input id="endpoint" type="text" spellcheck="false" placeholder="粘贴 DSH 页面完整链接，例如 http://127.0.0.1:8080/?token=…">
+    </label>
+    <p class="hint"><button type="button" id="useActiveTab" class="link">用当前 DSH 页面</button>：填入当前标签页地址（只保留协议 + 主机 + 端口），再点「保存」。</p>
+    <p id="endpointHint" class="hint">直接粘贴整条 DSH 链接即可：只保留协议 + 主机 + 端口，路径、?token=、# 会自动去掉。</p>
+    <p class="hint">自动取 token 的前提：打开的 DSH 页面与上面的接口地址 <b>origin 完全一致</b>（协议 + 主机 + 端口）；不一致时自动取不到，请在下方手动粘贴扩展 token。</p>
+
+    <label class="field"><span>扩展 token（可留空自动获取）</span>
+      <input id="token" type="password" spellcheck="false" placeholder="留空：打开 DSH 页面后自动获取">
+    </label>
+    <p id="tokenHint" class="hint">留空即可自动获取；手动填写则优先使用手动值。</p>
+    <p class="hint"><button type="button" id="clearToken" class="link">清除已保存 token（改回自动获取）</button></p>
+
+    <div class="actions">
+      <button type="submit" id="save">保存</button>
+      <span id="saved" class="saved" role="status"></span>
+    </div>
+  </form>
+
+  <footer>只读当前页第一个可见视频的进度，约 1 次/秒；不截图、不点击页面、不改样式。打开 DSH 页面时才会同源读取一次扩展 token。</footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
