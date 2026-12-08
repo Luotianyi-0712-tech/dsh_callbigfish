@@ -21,7 +21,11 @@
  *  - maxSilenceSec forces one look after a long gap;
  *  - a failed capture/model call is skipped, never described from imagination;
  *  - `isBrowserActive()` pauses screen sampling while the browser layer owns
- *    the foreground (it has exact playback position; screenshots cannot).
+ *    the foreground (it has exact playback position; screenshots cannot);
+ *  - 节拍模式（陪伴设置里「说话间隔」= N 秒，即 `cadenceGapMs()` > 0）：采样必须
+ *    跟得上节拍 —— 跳过 pSample 骰子、有效间隔压到 min(intervalSec, N)，且不再
+ *    给浏览器层让位（两层可以同时产观察，`submitVoice` 用最后到达的一条）。这样
+ *    「每 N 秒必须说一句」才总有新鲜观察可用；没有观察的时代码只会沉默并记原因。
  */
 
 import { createObservation } from './observation.js'
@@ -72,6 +76,8 @@ function raceTimeout(promise, ms) {
  * @param {() => number} [options.random]
  * @param {object} [options.logger]
  * @param {() => boolean} [options.isBrowserActive]
+ * @param {() => number} [options.cadenceGapMs] 节拍间隔（毫秒）；0 = 普通采样。
+ *   每次 tick 现读，所以用户在设置里改间隔立刻生效。
  */
 export function createScreenLoop({
   capture,
@@ -83,6 +89,7 @@ export function createScreenLoop({
   random = Math.random,
   logger = null,
   isBrowserActive = () => false,
+  cadenceGapMs = () => 0,
 } = {}) {
   const cfg = sectionOf(config, 'screen')
   let enabled = cfg.enabled !== false
@@ -132,6 +139,17 @@ export function createScreenLoop({
     }
   }
 
+  /** 节拍间隔（毫秒）；读不到 / 非法 / 0 都按「普通采样」处理。 */
+  function cadenceGap() {
+    try {
+      const value = Number(typeof cadenceGapMs === 'function' ? cadenceGapMs() : cadenceGapMs)
+      return Number.isFinite(value) && value > 0 ? value : 0
+    } catch (error) {
+      logger?.warn?.(`screen-loop: cadenceGapMs threw (${String(error?.message || error)})`)
+      return 0
+    }
+  }
+
   function captureReady() {
     if (!capture) return false
     if (typeof capture.available !== 'function') return true
@@ -159,14 +177,19 @@ export function createScreenLoop({
     if (!enabled) return skip('disabled')
     if (inFlight) return skip('inflight')
     if (!captureReady()) return skip('capture-unavailable')
-    if (browserActive()) return skip('browser-active')
-    if (lastAttemptAt !== null && atMs - lastAttemptAt < intervalMs) return skip('interval')
+    const cadence = cadenceGap()
+    // 节拍模式：浏览器层不再挡住屏幕层。两层各产观察，bridge 用最后到达的一条。
+    if (cadence === 0 && browserActive()) return skip('browser-active')
+    // 节拍模式：有效间隔压到 min(intervalSec, N)，保证每 N 秒至少有一次观察。
+    const effectiveIntervalMs = cadence > 0 ? Math.min(intervalMs, cadence) : intervalMs
+    if (lastAttemptAt !== null && atMs - lastAttemptAt < effectiveIntervalMs) return skip('interval')
 
     attempts += 1
     lastAttemptAt = atMs
 
     const force = lastSampleAt === null || (maxSilenceMs > 0 && atMs - lastSampleAt >= maxSilenceMs)
-    if (!force && random() * 100 >= pSample) return skip('sample')
+    // 节拍模式不看骰子：到点的一拍必须有观察，否则「每 N 秒说一句」就落空了。
+    if (cadence === 0 && !force && random() * 100 >= pSample) return skip('sample')
 
     inFlight = true
     let frame = null
@@ -273,8 +296,11 @@ export function createScreenLoop({
   }
 
   function snapshot() {
+    const cadence = cadenceGap()
     return {
       enabled,
+      // 节拍模式下 loop 会忽略骰子与浏览器让位；把读数透出去方便状态页核对。
+      cadence: { enabled: cadence > 0, gapMs: cadence },
       attempts,
       samples,
       captures,

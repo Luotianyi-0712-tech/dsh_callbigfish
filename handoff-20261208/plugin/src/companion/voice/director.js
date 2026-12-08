@@ -8,7 +8,14 @@
  *
  * It is deliberately deterministic; the probabilistic part stays in the
  * existing policy so the two concerns never double-gate each other.
+ *
+ * 节拍（cadence）：用户把「说话间隔」设成 N 秒后，这一轮是**到点必说的一拍**。
+ * `cadence: true` 时强度门槛不再算数，只要有可用的观察就必须开口
+ * （`reason: 'cadence'`）；一点材料都没有时仍然允许沉默，但原因是
+ * `cadence-no-observation`，绝不凭空编。安静档优先于节拍。
  */
+
+import { hasObservationMaterial } from '../observation.js'
 
 const MINUTE = 60_000
 
@@ -54,6 +61,7 @@ function observationMaterial(observation) {
  * @param {number} [input.replyWindowMs]
  * @param {number} [input.idleOpenMs]
  * @param {'quiet'|'normal'|'warm'} [input.passion] 陪伴设置里的热情程度
+ * @param {boolean} [input.cadence] 这一轮是「说话间隔」到点的一拍（必说）
  * @returns {{act:string, reason:string, threadHint:string|null}}
  */
 export function planAct({
@@ -64,6 +72,7 @@ export function planAct({
   replyWindowMs = 45_000,
   idleOpenMs = 8 * MINUTE,
   passion = 'normal',
+  cadence = false,
 } = {}) {
   const clock = typeof now === 'function' ? now : () => now
   const at = clock()
@@ -89,8 +98,17 @@ export function planAct({
     return { act: 'reply', reason: 'call-reply', threadHint: null }
   }
 
-  // 「安静」档：除了回他的话，这轮都不开口。
+  // 「安静」档：除了回他的话，这轮都不开口。安静档优先于节拍。
   if (quiet) return { act: 'silent', reason: 'passion-quiet', threadHint: null }
+
+  // 节拍到点：强度和「有没有新线索」都不看了 —— 用户要的是每 N 秒一句。
+  // 没有可用的观察时仍然沉默（不编），原因写清楚给设置页 / 状态看。
+  if (cadence) {
+    if (!hasObservationMaterial(observation)) {
+      return { act: 'silent', reason: 'cadence-no-observation', threadHint: null }
+    }
+    return { act: 'react', reason: 'cadence', threadHint: null }
+  }
 
   // A salient screen event is worth a reaction even without a thread.
   if (intensity >= (warm ? 3 : 5)) {

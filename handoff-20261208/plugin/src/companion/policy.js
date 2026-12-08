@@ -16,7 +16,26 @@
  *    of silence;
  *  - the same picture hash within 24 h and the same scene+gist topic within
  *    10 min are deduped.
+ *
+ * 节拍模式（cadence，companion 2.2）
+ * --------------------------------
+ * 「说话间隔」`minGapSec > 0` 不是普通的闸门，而是用户显式设下的**节拍**：
+ * 从上次成功发布起每过 N 秒，只要手里有一条带材料的观察（见
+ * `hasObservationMaterial`），就必须说一句。所以 `minGapSec > 0` 时本策略进入
+ * 节拍模式，`canDeliver` / `canSpeak` 在「到点」后跳过投骰子、强度门槛、去重、
+ * 话题冷却、忽略连击以及全部说话预算（10 分钟 / 1 小时 / 今天 / textPerHour）。
+ *
+ * 仍然尊重用户显式关掉的东西：静音、安静时段、`passion==='quiet'`（安静档优先，
+ * 因为那是用户自己选的档位，不因「设了间隔」被绕过），以及真正不可用的硬 DND
+ * （`approvalPending` / `fullscreen` / `meeting`）。`DND_NON_BLOCKING_KEYS` 里的
+ * 事实照旧只展示、不阻断。
+ *
+ * 节拍以「上次成功发布」（`recordSpoken` 的 `lastSpokenAt`）为起点：发布失败或
+ * 被丢弃不重置计时。判定口径统一走 `policy.cadenceAt(at)`，状态里同时给出
+ * `cadence: { enabled, dueAt, due }`。
  */
+
+import { hasObservationMaterial } from './observation.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -72,6 +91,7 @@ export const POLICY_DEFAULTS = Object.freeze({
   speakPerDay: 30,
   // Companion 2.0「说话间隔」: 两次主动开口之间的最小间隔（秒）。0 = 关闭。
   // 预算管的是「单位时间说几句」，这个管的是「别一直连珠炮」。
+  // 2.2 起 >0 即进入节拍模式：到点就必须说（见文件头的节拍注释）。
   minGapSec: 0,
   // 热情程度：陪伴设置可写，持久化在 companion-settings.json。
   passion: 'normal',
@@ -260,6 +280,22 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
     return lastSpokenAt + minutes * MINUTE
   }
 
+  /**
+   * 节拍模式的唯一判定口径（`minGapSec > 0` 即开启）。
+   *
+   * @returns {{enabled:boolean, dueAt:number|null, due:boolean}}
+   *  - `dueAt`：下一次必须开口的时刻；`0` 表示「还没说过，现在就到点」；
+   *    关闭时为 `null`。
+   *  - `due`：`at >= dueAt`，即这一拍已经到点了。
+   */
+  function cadenceAt(at) {
+    const stamp = Number.isFinite(at) ? at : clock()
+    const enabled = cfg.minGapSec > 0
+    if (!enabled) return { enabled: false, dueAt: null, due: false }
+    const dueAt = Number.isFinite(lastSpokenAt) ? lastSpokenAt + cfg.minGapSec * 1000 : 0
+    return { enabled: true, dueAt, due: stamp >= dueAt }
+  }
+
   function findHash(hash, at, kind = null) {
     if (typeof hash !== 'string' || hash.length === 0) return null
     for (const entry of hashes) {
@@ -407,6 +443,12 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
     const quiet = quietUntil(stamp)
     if (quiet) return { ...blocked('quiet-hours'), waitUntil: quiet }
 
+    // 节拍模式：到点 + 有可用的观察 → 必须送进会话。骰子、去重、话题冷却都不看：
+    // 用户设的是「每 N 秒一句」，不是「每 N 秒掷一次骰子」。
+    if (cadenceAt(stamp).due && hasObservationMaterial(obs)) {
+      return { ok: true, reason: 'cadence', chance, tier, waitUntil: null }
+    }
+
     const hashEntry = findHash(obs?.hash, stamp)
     if (hashEntry) return { ...blocked('duplicate-hash'), waitUntil: hashEntry.at + cfg.duplicateHashHours * HOUR }
 
@@ -427,22 +469,37 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
     const stamp = Number.isFinite(at) ? at : clock()
     prune(stamp)
     const tier = intensityTier(intensity)
-    const blocked = (reason, waitUntil = null) => ({ ok: false, reason, waitUntil, tier })
+    // 节拍模式下「说」的门槛完全不同：只有用户显式关掉的东西还算数。
+    const cadence = cadenceAt(stamp)
+    const blocked = (reason, waitUntil = null) => ({
+      ok: false,
+      reason,
+      waitUntil,
+      tier,
+      cadence,
+    })
     void source
     void text
 
     if (isMuted(stamp)) return blocked('muted', mutedUntil)
+    // 安静档优先于节拍：两者同时设了的时候，用户显式选的档位（只在被叫到时说话）
+    // 不被「每隔 N 秒」绕过。没设间隔时这里不改既有行为（导演自己会返回
+    // passion-quiet，回话路径不受影响）。
+    if (cadence.enabled && cfg.passion === 'quiet') return blocked('passion-quiet')
     const dndKey = activeDndKey(stamp)
     if (dndKey) return blocked(`dnd:${dndKey}`)
     if (isUserTurn) return blocked('user-turn')
     const quiet = quietUntil(stamp)
     if (quiet) return blocked('quiet-hours', quiet)
     const ignoreUntil = ignoredUntil()
-    if (ignoreUntil != null && stamp < ignoreUntil) return blocked('ignored-streak', ignoreUntil)
+    if (!cadence.enabled && ignoreUntil != null && stamp < ignoreUntil) return blocked('ignored-streak', ignoreUntil)
 
     if (cfg.minGapSec > 0 && Number.isFinite(lastSpokenAt) && stamp - lastSpokenAt < cfg.minGapSec * 1000) {
       return blocked('min-gap', lastSpokenAt + cfg.minGapSec * 1000)
     }
+
+    // 到点：节拍模式跳过忽略连击、重复画面、话题冷却和全部说话预算。
+    if (cadence.enabled) return { ok: true, reason: 'cadence', waitUntil: null, tier, cadence }
 
     const hashEntry = findHash(hash, stamp, 'spoken')
     if (hashEntry) return blocked('duplicate-hash', hashEntry.at + cfg.duplicateHashHours * HOUR)
@@ -465,7 +522,7 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
       return blocked(violations[0].reason, waitUntil)
     }
 
-    return { ok: true, reason: 'ok', waitUntil: null, tier }
+    return { ok: true, reason: 'ok', waitUntil: null, tier, cadence }
   }
 
   function recordSpoken({ source = 'companion', text = '', hash = null, at, channel = 'text' } = {}) {
@@ -547,6 +604,9 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
       passion: cfg.passion,
       nextSpeakAt,
       gapRemainingMs: Math.max(0, nextSpeakAt - stamp),
+      // 节拍模式：设置页 / 状态接口据此显示「下次到点」与「现在是否到点」，
+      // 不需要自己从 minGapSec 猜。
+      cadence: cadenceAt(stamp),
       lastSpeechText,
       lastHash,
       lastObservationAt,
@@ -565,6 +625,9 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
    * Companion 2.0「说话间隔」: runtime-only minimum gap between utterances.
    * Clamped 0..3600s; `0` disables the gate. Not persisted — a restart falls
    * back to the configured `minGapSec`.
+   *
+   * Companion 2.2: `> 0` is not just a minimum gap, it switches the policy into
+   * 节拍模式 (see the file header) — every N seconds a line must be produced.
    */
   function setMinGap(seconds) {
     const next = clamp(finiteOr(seconds, cfg.minGapSec), 0, 3600)
@@ -596,6 +659,7 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
     setDnd,
     clearDndSource,
     clearDurableDndFacts,
+    cadenceAt,
     snapshot,
     get config() {
       return { ...cfg, pSpeak }

@@ -732,6 +732,23 @@ export function createModelRoute(config = {}, deps = {}) {  const modelDir = typ
         lastSpokenAt: Number.isFinite(policy.lastSpokenAt) ? policy.lastSpokenAt : null,
         nextSpeakAt: Number.isFinite(policy.nextSpeakAt) ? policy.nextSpeakAt : 0,
         gapRemainingMs: Number.isFinite(policy.gapRemainingMs) ? policy.gapRemainingMs : 0,
+        // 节拍模式（说话间隔 > 0）：到点了就必须说一句。设置页据此显示
+        // 「每 N 秒一句 / 下次到点」；`due=false` 表示还在间隔里。
+        cadence: policy.cadence && typeof policy.cadence === 'object'
+          ? {
+              enabled: policy.cadence.enabled === true,
+              dueAt: Number.isFinite(policy.cadence.dueAt) ? policy.cadence.dueAt : null,
+              due: policy.cadence.due === true,
+            }
+          : { enabled: false, dueAt: null, due: false },
+        // 「上一次为什么没说」：节拍没有可用观察（cadence-no-observation）、静音、
+        // 安静时段、硬 DND … 设置页据此解释「到点了却没出声」。
+        lastSilent: snapshot.lastSilent && typeof snapshot.lastSilent === 'object'
+          ? {
+              reason: typeof snapshot.lastSilent.reason === 'string' ? snapshot.lastSilent.reason : '',
+              at: Number.isFinite(snapshot.lastSilent.at) ? snapshot.lastSilent.at : null,
+            }
+          : null,
       },
       catalog: catalog.catalog || null,
       catalogUnavailable: catalog.catalogUnavailable === true,
@@ -2218,8 +2235,10 @@ export function createDesktopRoutes(config = {}, bridge = null, deps = {}) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(req, res, 405, 'method not allowed')
     // AC14: Cubism Core is licensed runtime data, not page code. It is only
     // served to a client that already bound the bind token into its cookie.
-    if (!auth.checkCookie(req)) {
-      return sendJson(req, res, 401, { error: 'unauthorized', reason: 'cookie-required', path: DESKTOP_PATHS.auth })
+    // cookie 或者 bind bearer 都算已绑定：壳的 cookie 流程在换端口/重启后可能没跟上，
+    // 但手里一定有 bind token，不该因此整页起不来（Cubism framework startup failed）。
+    if (!auth.checkCookie(req) && !auth.checkBearer(req)) {
+      return sendJson(req, res, 401, { error: 'unauthorized', reason: 'cookie-or-bearer-required', path: DESKTOP_PATHS.auth })
     }
     if (!corePath) return sendText(req, res, 404, 'cubism core not configured')
     try {
@@ -2234,8 +2253,8 @@ export function createDesktopRoutes(config = {}, bridge = null, deps = {}) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(req, res, 405, 'method not allowed')
     // AC14: model files are licensed assets (the red line in TASK-V2 §3) and
     // must never be readable before the bind handshake.
-    if (!auth.checkCookie(req)) {
-      return sendJson(req, res, 401, { error: 'unauthorized', reason: 'cookie-required', path: DESKTOP_PATHS.auth })
+    if (!auth.checkCookie(req) && !auth.checkBearer(req)) {
+      return sendJson(req, res, 401, { error: 'unauthorized', reason: 'cookie-or-bearer-required', path: DESKTOP_PATHS.auth })
     }
     if (!modelRoot) return sendJson(req, res, 503, { error: 'modelDir not configured' })
     const raw = pathname.slice(`${DESKTOP_PATHS.model}/`.length)

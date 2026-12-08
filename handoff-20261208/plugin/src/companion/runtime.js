@@ -29,6 +29,8 @@ import { createBrowserAdapter } from './browser-adapter.js'
 import { createVoiceEngine, resolveVoiceConfig } from './voice/index.js'
 
 const DEFAULT_SESSION_ID = 'live2d-companion-web'
+// 节拍模式的检查频率：每秒一拍足够（间隔最小 1 秒，判定用的是策略自己的时钟）。
+const CADENCE_TICK_MS = 1000
 
 function objectOf(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
@@ -156,6 +158,7 @@ export function createCompanionRuntime({
   let mainBusyTimer = null
   let offStream = null
   let callProvider = null
+  let cadenceTimer = null
 
   // The screen loop only needs submit/record; a proxy keeps it usable while
   // the session is still starting (it will simply skip until `ready`).
@@ -195,6 +198,9 @@ export function createCompanionRuntime({
     now,
     random,
     logger,
+    // 节拍模式：用户在设置里把「说话间隔」设成 N 秒后，屏幕层必须每 N 秒至少
+    // 采样一次（跳过骰子、不看浏览器层让位），否则「每 N 秒一句」没有观察可用。
+    cadenceGapMs: () => Number(policy.config?.minGapSec) * 1000 || 0,
     isBrowserActive: () => {
       try {
         return browser?.isActive?.() === true
@@ -291,6 +297,31 @@ export function createCompanionRuntime({
       },
     })
     return session
+  }
+
+  /**
+   * 节拍模式的心跳：每秒问 bridge 一次「到点了吗」。
+   *
+   * 判定本身完全在策略里（`policy.cadenceAt`），这里只负责按时敲门：屏幕层
+   * 关掉、采集不可用时，仍然要能写下 `lastSilent.reason = 'cadence-no-observation'`，
+   * 所以这个心跳不能挂在 screen-loop 上（它可能被停掉）。
+   */
+  function startCadenceTicker() {
+    if (cadenceTimer !== null) return
+    cadenceTimer = setInterval(() => {
+      try {
+        session?.cadenceTick?.()
+      } catch (cadenceError) {
+        logger?.warn?.(`live2d-fatfish: companion cadence tick failed (${String(cadenceError?.message || cadenceError)})`)
+      }
+    }, CADENCE_TICK_MS)
+    cadenceTimer.unref?.()
+  }
+
+  function stopCadenceTicker() {
+    if (cadenceTimer === null) return
+    clearInterval(cadenceTimer)
+    cadenceTimer = null
   }
 
   async function start() {
@@ -405,6 +436,8 @@ export function createCompanionRuntime({
         logger?.warn?.(`live2d-fatfish: companion screen layer unavailable (${String(screenError?.message || screenError)})`)
       }
 
+      // 节拍模式需要在屏幕层之外独立计时（屏幕层可能被用户关掉）。
+      startCadenceTicker()
       status = 'ready'
       return true
     })()
@@ -418,6 +451,7 @@ export function createCompanionRuntime({
   async function stop() {
     if (stopPromise) return stopPromise
     stopPromise = (async () => {
+      stopCadenceTicker()
       try { screen.stop() } catch {}
       try { browser?.stop?.() } catch {}
       if (mainBusyTimer) {

@@ -85,6 +85,32 @@ function normalizeSource(value) {
   return value === 'browser' || value === 'manual' ? value : 'screen'
 }
 
+/**
+ * 「有可用的观察」——节拍模式（cadence）的判定基准。
+ *
+ * 一条观察只有在带着可以据以说话的**材料**时才算可用：画面描述（`gist` /
+ * `comment` / `subtitle`）、页面标题、前台窗口、或正在放的音乐。只有场景标签
+ * （`scene`）或强度数字不算：那是推测，不是观察到的东西。
+ */
+export function hasObservationMaterial(obs = {}) {
+  if (!obs || typeof obs !== 'object') return false
+  for (const key of ['gist', 'comment', 'subtitle', 'title', 'url']) {
+    const value = obs[key]
+    if (typeof value === 'string' && value.trim().length > 0) return true
+  }
+  if (obs.foreground && typeof obs.foreground === 'object') {
+    for (const key of ['title', 'process']) {
+      const value = obs.foreground[key]
+      if (typeof value === 'string' && value.trim().length > 0) return true
+    }
+  }
+  if (obs.music && typeof obs.music === 'object') {
+    const title = obs.music.title
+    if (typeof title === 'string' && title.trim().length > 0) return true
+  }
+  return false
+}
+
 /** sha1 over the stable fields only; volatile metadata (ids, at) is excluded. */
 export function observationHash(obs = {}) {
   const position = obs?.position && Number.isFinite(Number(obs.position.t))

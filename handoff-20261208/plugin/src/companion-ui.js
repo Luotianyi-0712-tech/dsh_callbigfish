@@ -1198,6 +1198,27 @@ function useCompanionSettings(enabled = true) {
   return { ...view, busy, reload: load, patch }
 }
 
+/** 「上一拍为什么没说」的人话（宿主 `gate.lastSilent.reason`）。 */
+export function silentReasonText(reason) {
+  const value = typeof reason === 'string' ? reason.trim() : ''
+  if (!value) return ''
+  const map = {
+    'cadence-no-observation': '上一拍没观察到可说的',
+    'muted': '静音中',
+    'quiet-hours': '安静时段',
+    'passion-quiet': '安静档：只在他说话时开口',
+    'min-gap': '间隔没到',
+    'voice-busy': '上一句还在生成',
+    'ignored-streak': '上一句被忽略，先安静一会儿',
+    'user-turn': '他在说话',
+    'empty': '这轮没生成出内容',
+  }
+  if (map[value]) return map[value]
+  if (value.startsWith('dnd:')) return `被 ${value.slice(4)} 挡住`
+  if (value.startsWith('budget:')) return '说话预算用完了'
+  return value
+}
+
 function SpeechSection({ poll, settings }) {
   const { snapshot, error: snapshotError, reload } = useCompanionSnapshot(true)
   const [busy, setBusy] = React.useState('')
@@ -1209,6 +1230,9 @@ function SpeechSection({ poll, settings }) {
   const gapSeconds = speechGapSeconds(settings.data?.effective || policy)
   const gapLeft = gapRemainingSeconds(settings.data?.gate, { now })
   const tier = passionTierFor(settings.data?.effective || policy)
+  const gate = settings.data?.gate && typeof settings.data.gate === 'object' ? settings.data.gate : {}
+  const cadence = gate.cadence && typeof gate.cadence === 'object' ? gate.cadence : null
+  const lastSilent = gate.lastSilent && typeof gate.lastSilent.reason === 'string' ? gate.lastSilent.reason : ''
   const quietHours = quietHoursLines(snapshot)
   const screen = snapshot?.screen || {}
   const browser = snapshot?.browser || {}
@@ -1246,8 +1270,8 @@ function SpeechSection({ poll, settings }) {
     el(LabelRow, {
       label: '说话间隔',
       hint: gapSeconds > 0
-        ? (gapLeft > 0 ? `她下次最早 ${gapLeft} 秒后开口` : '她现在可以开口')
-        : '两次开口之间至少隔多久（0 = 不限制）',
+        ? (gapLeft > 0 ? `下次 ${gapLeft} 秒后开口` : '到点了，有观察就开口')
+        : '关闭：她按自己的判断插话',
     },
     ...SPEECH_GAP_PRESETS.map(item => {
       const active = gapSeconds === item.seconds
@@ -1262,6 +1286,29 @@ function SpeechSection({ poll, settings }) {
         style: active ? GAP_ACTIVE : (settings.busy ? { ...PILL, ...PILL_DISABLED } : PILL),
       }, item.label)
     })),
+
+    // 节拍状态：设了间隔就是「每隔 N 秒必须开口」，这里要看得出到没到点、上一拍为什么没说。
+    gapSeconds > 0
+      ? el('div', {
+        'data-testid': 'live2d-speech-cadence',
+        'data-due': cadence?.due === true ? 'true' : 'false',
+        style: { display: 'flex', alignItems: 'center', gap: 8, font: `11px/1.5 ${FONT}`, color: TOKENS.muted },
+      },
+      el('span', {
+        'aria-hidden': 'true',
+        style: {
+          width: 7,
+          height: 7,
+          borderRadius: 999,
+          flex: '0 0 auto',
+          background: cadence?.due === true ? TOKENS.ok : TOKENS.muted,
+        },
+      }),
+      el('span', null, cadence?.due === true
+        ? `每 ${gapSeconds} 秒一拍，到点了：只要这会儿观察到东西就会开口`
+        : `每 ${gapSeconds} 秒一拍，${gapLeft > 0 ? `${gapLeft} 秒后到点` : '等下一拍'}`),
+      lastSilent ? el('span', { style: { marginLeft: 'auto' } }, silentReasonText(lastSilent)) : null)
+      : null,
 
     el('div', { 'data-testid': 'live2d-speech-passion', style: { display: 'grid', gap: 7 } },
       el('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 10 } },
@@ -1506,10 +1553,19 @@ function ModelSection({ settings }) {
     padding: '4px 8px',
     borderRadius: 8,
     border: `1px solid ${TOKENS.line}`,
-    background: 'rgba(255,255,255,.05)',
+    // 原生下拉列表由系统绘制：只改 color 不改 color-scheme，弹层会是白底浅字。
+    // colorScheme 让 Chrome 用深色渲染弹层和滚动条。
+    colorScheme: 'dark',
+    backgroundColor: TOKENS.abyss,
     color: TOKENS.text,
     font: `12px/1.3 ${FONT}`,
     cursor: settings.busy ? 'not-allowed' : 'pointer',
+  }
+  // 弹层里的每一行也要显式给底色，避免继承成透明 / 白底浅字。
+  const OPTION = {
+    backgroundColor: TOKENS.deep,
+    color: TOKENS.text,
+    font: `12px/1.4 ${FONT}`,
   }
 
   return el(Section, { id: 'model', title: '模型', hint: current ? '自选' : '跟随宿主配置' },
@@ -1533,10 +1589,11 @@ function ModelSection({ settings }) {
         },
         style: SELECT,
       },
-      el('option', { value: '' }, '跟随宿主配置'),
+      el('option', { value: '', style: OPTION }, '跟随宿主配置'),
       options.map(option => el('option', {
         key: keyOf(option.provider, option.id),
         value: keyOf(option.provider, option.id),
+        style: OPTION,
       }, `${option.group} · ${option.name}`)))),
     efforts.length
       ? el(LabelRow, { label: '思考强度', hint: '' },
@@ -1553,8 +1610,8 @@ function ModelSection({ settings }) {
           },
           style: SELECT,
         },
-        el('option', { value: '' }, '默认'),
-        efforts.map(effort => el('option', { key: effort.id, value: effort.id }, effort.name || effort.id))))
+        el('option', { value: '', style: OPTION }, '默认'),
+        efforts.map(effort => el('option', { key: effort.id, value: effort.id, style: OPTION }, effort.name || effort.id))))
       : null,
     el('div', { style: { font: `11px/1.5 ${FONT}`, color: TOKENS.muted } },
       options.length === 0

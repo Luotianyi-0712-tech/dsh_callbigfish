@@ -327,7 +327,7 @@ test('model3 is served with FileReferences rewritten onto the desktop prefix', a
     const cookie = await bindCookie(server.port)
     const anonymous = await httpRequest(server.port, { path: MODEL3_PATH })
     assert.equal(anonymous.status, 401)
-    assert.match(anonymous.text, /cookie-required/)
+    assert.match(anonymous.text, /cookie-or-bearer-required/)
 
     const response = await httpRequest(server.port, { path: MODEL3_PATH, headers: { cookie } })
     assert.equal(response.status, 200)
@@ -365,7 +365,7 @@ test('model route refuses traversal, encoded traversal and missing files', async
     for (const requestPath of ['/desktop/live2d/model/model.moc3', '/desktop/live2d/model/%2e%2e%2foutside-model.txt']) {
       const anonymous = await httpRequest(server.port, { path: requestPath })
       assert.equal(anonymous.status, 401, `${requestPath} anonymous`)
-      assert.match(anonymous.text, /cookie-required/)
+      assert.match(anonymous.text, /cookie-or-bearer-required/)
     }
     // A literal `../` is normalised away by the URL parser before routing, so
     // it never reaches the model handler at all (404 is the correct answer).
@@ -402,7 +402,7 @@ test('cubism core requires the cookie, then is served from the configured path',
     // AC14: Cubism Core is licensed runtime data; no cookie → 401.
     const anonymous = await httpRequest(server.port, { path: '/desktop/live2d/core' })
     assert.equal(anonymous.status, 401)
-    assert.match(anonymous.text, /cookie-required/)
+    assert.match(anonymous.text, /cookie-or-bearer-required/)
     assert.doesNotMatch(anonymous.text, /Live2DCubismCore/)
 
     const cookie = await bindCookie(server.port)

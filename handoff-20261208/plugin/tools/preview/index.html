@@ -6,13 +6,26 @@
 <style>
   html, body { margin: 0; height: 100%; background: #ffffff; }
   #root { display: flex; height: 100vh; }
-  /* 宿主面板的浅色底：用来确认通话页不再露出白底。 */
-  #host { position: fixed; inset: 0; background: #f6f7f9; }
+  /* body 保持白底：通话页/设置页如果不铺自己的底色，截图里会直接露白。 */
 </style>
 </head>
 <body>
-<div id="host"></div>
 <div id="root"></div>
+<script>
+  // 预览期把渲染错误直接画在页面上（截图就能看见），不要静默白屏。
+  window.addEventListener('error', event => {
+    const box = document.createElement('pre')
+    box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:99;margin:0;padding:8px;background:#2a0f12;color:#ffb4ad;font:12px/1.5 monospace;white-space:pre-wrap;max-width:90vw'
+    box.textContent = 'ERROR: ' + (event.message || event.error)
+    document.body.appendChild(box)
+  })
+  window.addEventListener('unhandledrejection', event => {
+    const box = document.createElement('pre')
+    box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:99;margin:0;padding:8px;background:#2a0f12;color:#ffb4ad;font:12px/1.5 monospace;white-space:pre-wrap;max-width:90vw'
+    box.textContent = 'REJECTION: ' + (event.reason && event.reason.message ? event.reason.message : event.reason)
+    document.body.appendChild(box)
+  })
+</script>
 <script src="./preview.js"></script>
 </body>
 </html>

@@ -36,6 +36,14 @@ const RETRY_NOTE = [
   '重写这一句：像随口说的，短，允许不完整；不要列表、不要总结、不要解释；总共不超过两句。',
 ].join('\n')
 
+/**
+ * 节拍重写提示：`silent` 不是合法答案。用户把间隔设成 N 秒，这一拍必须开口。
+ */
+const CADENCE_RETRY_NOTE = [
+  '上一版被退回了：这一轮是到点的一拍，必须开口。',
+  '重写这一句：说此刻具体看到的某个东西，短，像随口说的；不要 silent，不要空 beats，不要解释。',
+].join('\n')
+
 function objectOf(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 }
@@ -203,6 +211,7 @@ export function createVoiceEngine({
    * @param {string} [input.act] override the director
    * @param {{active?:boolean,since?:number}|null} [input.call]
    * @param {boolean} [input.ownerReplied]
+   * @param {boolean} [input.cadence] 到点必说的一拍（陪伴设置里「说话间隔」> 0）
    * @param {number} [input.at]
    */
   async function speak({
@@ -213,17 +222,19 @@ export function createVoiceEngine({
     call = null,
     ownerReplied = null,
     passion = 'normal',
+    cadence = false,
     at,
     commit = true,
   } = {}) {
     const stamp = Number.isFinite(at) ? at : clock()
+    const beat = cadence === true
     if (cfg.mode !== 'human') return { ok: false, reason: 'classic-mode' }
     if (!available()) return { ok: false, reason: 'unavailable' }
     if (inFlight) return { ok: false, reason: 'busy' }
 
     const decide = act
       ? { act, reason: 'forced', threadHint }
-      : planAct({ observation, ledger: store, call, now: () => stamp, replyWindowMs: cfg.replyWindowMs, passion })
+      : planAct({ observation, ledger: store, call, now: () => stamp, replyWindowMs: cfg.replyWindowMs, passion, cadence: beat })
     const replies = ownerReplied === true || ownerReplied === false
       ? { replied: ownerReplied }
       : { replied: Boolean(store.lastUser?.repliedToHer) }
@@ -245,6 +256,7 @@ export function createVoiceEngine({
       ownerReplied: replies.replied,
       call,
       passion,
+      cadence: beat,
       now: () => stamp,
     })
 
@@ -259,7 +271,7 @@ export function createVoiceEngine({
         attempts += 1
         const messages = attempts === 1
           ? prompt.messages
-          : [...prompt.messages, { role: 'user', content: [{ type: 'text', text: RETRY_NOTE }] }]
+          : [...prompt.messages, { role: 'user', content: [{ type: 'text', text: beat ? CADENCE_RETRY_NOTE : RETRY_NOTE }] }]
         try {
           raw = await requestOnce({ system: prompt.system, messages })
         } catch (error) {
@@ -267,12 +279,17 @@ export function createVoiceEngine({
           return { ok: false, reason: `llm:${lastError}` }
         }
         parsed = parseVoiceReply(raw, { maxBeats: cfg.maxBeats })
-        const bad = !parsed.ok || (parsed.violations && parsed.violations.length > 0)
+        // 节拍里「不说」不是合法答案：当成坏稿重写一次，而不是悄悄漏掉一拍。
+        const bad = !parsed.ok || (parsed.violations && parsed.violations.length > 0) || (beat && parsed.silent === true)
         if (!bad) break
         if (attempts < maxAttempts) retries += 1
       }
       if (!parsed || !parsed.ok) {
         lastError = parsed?.reason || 'parse-failed'
+        return { ok: false, reason: lastError, raw }
+      }
+      if (beat && parsed.silent === true) {
+        lastError = 'cadence-silent'
         return { ok: false, reason: lastError, raw }
       }
       if (parsed.silent) {

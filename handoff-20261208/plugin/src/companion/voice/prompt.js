@@ -83,6 +83,12 @@ const PASSION_LINES = Object.freeze({
 })
 
 /**
+ * 节拍：用户设了「每 N 秒说一句」，这一轮到点了。必须开口，且说的是此刻
+ * 具体看到的东西（不是重复上一句）。
+ */
+const CADENCE_LINE = '[节拍] 你设的说话间隔到了，这一轮必须开口：说你此刻看到的、听到的某个具体东西；不要沉默，不要空，也不要把上一句原样再说一遍。'
+
+/**
  * @param {object} input
  * @param {'watch'|'call'|'banter'} [input.mode]
  * @param {string} [input.act]
@@ -92,6 +98,7 @@ const PASSION_LINES = Object.freeze({
  * @param {boolean} [input.ownerReplied]
  * @param {{active?:boolean, since?:number}|null} [input.call]
  * @param {'quiet'|'normal'|'warm'} [input.passion]
+ * @param {boolean} [input.cadence] 到点必说的一拍（说话间隔 > 0）
  * @param {() => number} [input.now]
  * @returns {{system:string, messages:Array}}
  */
@@ -104,6 +111,7 @@ export function buildVoicePrompt({
   ownerReplied = false,
   call = null,
   passion = 'normal',
+  cadence = false,
   now = Date.now,
 } = {}) {
   const clock = typeof now === 'function' ? now : () => now
@@ -119,6 +127,7 @@ export function buildVoicePrompt({
   if (digest) sections.push(digest)
   if (observation) sections.push(describeObservation(observation, { now: clock }))
   if (PASSION_LINES[passion]) sections.push(PASSION_LINES[passion])
+  if (cadence) sections.push(CADENCE_LINE)
   sections.push(`[这一轮]\n${actInstruction(act, threadHint)}`)
 
   return {

@@ -73,6 +73,27 @@ Only set `discover: true` when the host's session list is known to be fast:
         discover: true   # opt-in; one failed list opens a 5-minute circuit
 ```
 
+## 说话节拍（cadence，0.7.x）
+
+「陪伴设置 → 说话间隔」设成 N 秒（`companion.policy.minGapSec = N > 0`）不是普通的
+最小间隔，而是**节拍**：从上次成功发布起每过 N 秒，只要手里有一条可用的观察，就必须
+说一句。`0` = 关闭（回到原来的随机/强度节奏，普通行为完全不变）。
+
+| 触发条件 | 结果 |
+|---|---|
+| 到点 + 有可用观察（`gist`/`comment`/`subtitle`/`title`/前台/音乐） | 必说一句：跳过 pSpeak 骰子、强度门槛、导演的 silent、忽略连击、重复画面/话题冷却、全部说话预算 |
+| 没到 N 秒 | 照旧 `min-gap` 拦住（`waitUntil` = 下次到点时刻） |
+| 到点但没有任何观察（屏幕层关了、采集/视觉不可用、上一拍之后没有新东西） | 沉默，`lastSilent.reason = 'cadence-no-observation'`，不凭空编 |
+| 静音 / 安静时段 / 硬 DND（`approvalPending`、`fullscreen`、`meeting`） | 照旧拦住，`lastSilent.reason` 写真实原因 |
+| 安静档（`passion: quiet`）+ 间隔 | **安静档优先**：只在被叫到时说话（用户显式选的档位不被间隔绕过） |
+| `inputActive` / `mainBusy` / `subagentRunning` / `screenShared` | 只展示、不阻断（`DND_NON_BLOCKING_KEYS`，与以前一致） |
+| 采样 | 节拍模式下 `screen-loop` 跳过 pSample 骰子、有效间隔压到 `min(intervalSec, N)`、浏览器活跃时不再停屏（两层都出观察，最后到达的一条生效） |
+
+计时以 `policy.recordSpoken()` 的 `lastSpokenAt`（**成功发布**）为准：发布失败或被丢弃
+不重置计时。判定口径统一是 `policy.cadenceAt(at)`，状态里透出
+`policy.cadence / gate.cadence = { enabled, dueAt, due }`；`lastSilent` 在
+`op=companion-state`、`session-status` 和 `op=companion-settings` 的 `gate` 里都能看到。
+
 ## Version
 
 0.6.9 — 会话归位：她的会话进工作区/置顶/写入转录；桌面面板改用桌面路由（B1–B4, A9）

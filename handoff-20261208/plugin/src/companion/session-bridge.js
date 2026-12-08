@@ -18,7 +18,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { createObservation, observationText } from './observation.js'
+import { createObservation, observationText, hasObservationMaterial } from './observation.js'
 import { createReplyRouter } from './reply-router.js'
 import { planFromRules } from '../../shared/plan.js'
 
@@ -150,6 +150,9 @@ export function createSessionBridge({
   let lastSilent = null
   let lastExternalTurn = null
   let lastExternalUserAt = null
+  // 节拍模式（说话间隔 > 0）里，classic 路径最近一次「替这一拍投递」的时刻。
+  // 会话路径不能每秒重投同一条观察，投递失败也要等下一拍再试，不能刷屏。
+  let cadenceAttemptAt = null
 
   let turns = 0
   let published = 0
@@ -462,6 +465,54 @@ export function createSessionBridge({
     while (ring.length > MAX_MEMORY_OBSERVATIONS) ring.shift()
   }
 
+  /**
+   * 节拍读数：策略是唯一口径（`policy.cadenceAt`），bridge 不自己算间隔。
+   * `lastSpokenAt` 用来区分「这一拍之后到来的观察」和上一拍已经说过的旧观察。
+   */
+  function cadenceSnapshot(at) {
+    const stamp = Number.isFinite(at) ? at : clock()
+    let cadence = null
+    try {
+      cadence = typeof policy?.cadenceAt === 'function' ? policy.cadenceAt(stamp) : null
+    } catch {
+      cadence = null
+    }
+    if (!cadence || typeof cadence !== 'object') {
+      cadence = { enabled: false, dueAt: null, due: false }
+    }
+    let lastSpokenAt = null
+    if (cadence.enabled === true) {
+      try {
+        const value = policy?.snapshot?.()?.lastSpokenAt
+        lastSpokenAt = Number.isFinite(value) ? value : null
+      } catch {
+        lastSpokenAt = null
+      }
+    }
+    return {
+      enabled: cadence.enabled === true,
+      dueAt: Number.isFinite(cadence.dueAt) ? cadence.dueAt : null,
+      due: cadence.due === true,
+      lastSpokenAt,
+    }
+  }
+
+  /**
+   * 这一拍可以拿来开口的观察：最近一条带材料（画面 / 页面 / 前台 / 音乐）的，
+   * 且必须比上次成功发布更新 —— 上一拍已经说过的画面不算「可用的观察」。
+   */
+  function latestUsableObservation(afterAt) {
+    const floor = Number.isFinite(afterAt) ? afterAt : -Infinity
+    for (let index = ring.length - 1; index >= 0; index -= 1) {
+      const observation = ring[index]
+      if (!observation || !hasObservationMaterial(observation)) continue
+      const stamp = Number.isFinite(observation.at) ? observation.at : 0
+      if (stamp <= floor) continue
+      return observation
+    }
+    return null
+  }
+
   function record(observation) {
     if (!observation || typeof observation !== 'object') return
     rememberObservation(observation)
@@ -511,8 +562,14 @@ export function createSessionBridge({
     return true
   }
 
-  /** Public: hand one observation to the companion session (or just record it). */
-  function submit(raw) {
+  /**
+   * Public: hand one observation to the companion session (or just record it).
+   *
+   * `options.at` 用来在「重投一条旧观察」时把**闸门**判定放到当前时刻：节拍心跳
+   * 拿的是 14 秒前采到的那条观察，但它讨论的是现在这一拍，所以不能按观察自己的
+   * 时间戳去过旧的闸门（那会被「重复画面 / 骰子」拦下）。不传时沿用观察的 `at`。
+   */
+  function submit(raw, { at: gateAt } = {}) {
     let observation = raw
     if (!observation || typeof observation !== 'object' || !observation.id || !observation.hash) {
       observation = createObservation(raw ?? {})
@@ -522,7 +579,9 @@ export function createSessionBridge({
       return { accepted: false, reason: 'disabled', observationId: observation.id }
     }
 
-    const at = Number.isFinite(observation.at) ? observation.at : clock()
+    const at = Number.isFinite(gateAt)
+      ? gateAt
+      : (Number.isFinite(observation.at) ? observation.at : clock())
     let sceneChanged = false
     try {
       const change = sceneState.observe({
@@ -619,7 +678,8 @@ export function createSessionBridge({
       lastSilent = { reason: verdict.reason, at }
       return { accepted: false, reason: verdict.reason, observationId: observation.id, sceneChanged }
     }
-    void runVoice(observation, { at })
+    // 节拍模式：这一刻已经到点 → 这句是「必须说出口的一拍」，不给导演沉默的机会。
+    void runVoice(observation, { at, cadence: cadenceSnapshot(at).due })
     return { accepted: true, reason: 'voice', observationId: observation.id, sceneChanged }
   }
 
@@ -648,7 +708,7 @@ export function createSessionBridge({
     return !mainBusy()
   }
 
-  async function runVoice(observation, { at }) {
+  async function runVoice(observation, { at, cadence = false }) {
     if (voiceInFlight) return
     voiceInFlight = true
     try {
@@ -665,6 +725,7 @@ export function createSessionBridge({
           ? { active: true, since: Number.isFinite(call.startedAt) ? call.startedAt : null }
           : null,
         passion: typeof policy.passion === 'function' ? policy.passion() : 'normal',
+        cadence: cadence === true,
         at,
         commit: false,
       })
@@ -674,7 +735,11 @@ export function createSessionBridge({
         return
       }
       if (result.silent) {
-        lastSilent = { reason: 'voice-silent', at: clock() }
+        // 到点的一拍没有说话材料时导演会返回这个原因：状态里要能看出「为什么没说」。
+        const reason = cadence === true && result.reason === 'cadence-no-observation'
+          ? 'cadence-no-observation'
+          : 'voice-silent'
+        lastSilent = { reason, at: clock() }
         return
       }
       const idle = await waitForIdle()
@@ -754,6 +819,76 @@ export function createSessionBridge({
     } finally {
       voiceInFlight = false
     }
+  }
+
+  // ------------------------------------------------------------------- cadence
+
+  /**
+   * 节拍模式的一拍（runtime 每秒调用一次；测试可以直接调用）。
+   *
+   * 「说话间隔」> 0 时，从上次成功发布起每过 N 秒必须说一句：
+   *
+   *   - 没开节拍 / 还没到点 / 正在说 / 已停止 → 什么都不做（返回原因）；
+   *   - 到点了，但没有任何**可用观察**（屏幕层关了、采集或视觉挂了、
+   *     上一拍之后没再看到新东西）→ 不凭空编，记
+   *     `lastSilent.reason = 'cadence-no-observation'`；
+   *   - 有观察，但用户显式关了（静音 / 安静时段 / 安静档 / 硬 DND）→
+   *     照旧拦住，并把真实原因写进 `lastSilent`；
+   *   - 有观察 → 用最近的那一条立刻开口：voice 模式直接生成一句；
+   *     classic 模式把这条观察再投一次（`canDeliver` 的节拍分支会放行）。
+   *
+   * @returns {{ok:boolean, reason:string, dueAt:number|null, observationId?:string, waitUntil?:number|null}}
+   */
+  function cadenceTick({ at } = {}) {
+    const stamp = Number.isFinite(at) ? at : clock()
+    if (status === 'stopped') return { ok: false, reason: 'stopped', dueAt: null }
+    const cadence = cadenceSnapshot(stamp)
+    if (!cadence.enabled) return { ok: false, reason: 'cadence-off', dueAt: null }
+    if (!cadence.due) return { ok: false, reason: 'not-due', dueAt: cadence.dueAt }
+    if (voiceInFlight) return { ok: false, reason: 'inflight', dueAt: cadence.dueAt }
+
+    // 用户显式关掉的（静音 / 安静时段 / 安静档 / 硬 DND）先报：这是「为什么没说」
+    // 里最该被看见的那一条。节拍模式下这个闸门不会看强度 / 预算。
+    const gate = policy.canSpeak({ source: 'companion', text: '', intensity: 5, hash: null, at: stamp })
+    if (!gate.ok) {
+      lastSilent = { reason: gate.reason, at: stamp }
+      return { ok: false, reason: gate.reason, waitUntil: gate.waitUntil, dueAt: cadence.dueAt }
+    }
+
+    const observation = latestUsableObservation(cadence.lastSpokenAt)
+    if (!observation) {
+      lastSilent = { reason: 'cadence-no-observation', at: stamp }
+      return { ok: false, reason: 'cadence-no-observation', dueAt: cadence.dueAt }
+    }
+
+    const voiceReady = Boolean(voice && typeof voice.speak === 'function' && voice.available?.() === true)
+    if (voiceReady) {
+      void runVoice(observation, { at: stamp, cadence: true })
+      return { ok: true, reason: 'cadence', observationId: observation.id, dueAt: cadence.dueAt }
+    }
+
+    // classic 会话路径：不能每秒重投同一条观察。上一轮还开着 → 等它结束；
+    // 投递失败（模型这轮没给字）→ 等下一个间隔再试，别把节拍变成刷屏。
+    if (turn.open || agent?.status === 'running') {
+      return { ok: false, reason: 'inflight', dueAt: cadence.dueAt }
+    }
+    let gapMs = 0
+    try {
+      gapMs = Math.max(0, Number(policy?.config?.minGapSec) * 1000) || 0
+    } catch {
+      gapMs = 0
+    }
+    if (cadenceAttemptAt !== null && gapMs > 0 && stamp - cadenceAttemptAt < gapMs) {
+      return { ok: false, reason: 'retry-wait', dueAt: cadence.dueAt }
+    }
+    cadenceAttemptAt = stamp
+    const outcome = submit(observation, { at: stamp })
+    if (!outcome || outcome.accepted === false) {
+      const reason = outcome?.reason || 'cadence-failed'
+      lastSilent = { reason, at: stamp }
+      return { ok: false, reason, observationId: observation.id, dueAt: cadence.dueAt }
+    }
+    return { ok: true, reason: 'cadence', observationId: observation.id, dueAt: cadence.dueAt }
   }
 
   /** The owner's chat text → the shared ledger (continuity across A and C). */
@@ -1209,6 +1344,11 @@ export function createSessionBridge({
       lastObservation,
       lastSpeech: lastSpeech ? { ...lastSpeech } : null,
       lastSilent: lastSilent ? { ...lastSilent } : null,
+      // 节拍读数：形状与 policy.snapshot().cadence 一致，设置页/状态接口只看这一处。
+      cadence: (() => {
+        const cadence = cadenceSnapshot(clock())
+        return { enabled: cadence.enabled, dueAt: cadence.dueAt, due: cadence.due }
+      })(),
       lastExternalTurn: lastExternalTurn ? { ...lastExternalTurn } : null,
       // In human mode every spoken line is transcribed as one Session turn, so
       // `turns > 0` now means "she has talked", not only "classic turn ended".
@@ -1236,6 +1376,8 @@ export function createSessionBridge({
     stop,
     submit,
     record,
+    // 节拍模式（说话间隔 > 0）：runtime 每秒推一拍，到点用最近的观察说一句。
+    cadenceTick,
     joinWorkspace,
     flushTranscript,
     noteUserMessage,

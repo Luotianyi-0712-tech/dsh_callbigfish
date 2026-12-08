@@ -61,6 +61,7 @@ import {
   screenToggleHint,
   screenToggleLabel,
   speechGapSeconds,
+  silentReasonText,
 } from '../src/companion-ui.js'
 import * as COMPANION_UI from '../src/companion-ui.js'
 
@@ -489,7 +490,15 @@ test('说话间隔可写且有倒计时：关闭 / 15 秒 / 30 秒 / 1 分钟 / 
   assert.match(UI_SRC, /\$\{item\.seconds\}/)
   assert.match(UI_SRC, /save\('gap', \{ minGapSec: item\.seconds \}/)
   assert.match(UI_SRC, /data-active/)
-  assert.match(UI_SRC, /她下次最早 \$\{gapLeft\} 秒后开口/)
+  assert.match(UI_SRC, /下次 \$\{gapLeft\} 秒后开口/)
+  // 节拍状态：到没到点 + 上一拍为什么没说，都要能在设置页看见。
+  assert.match(UI_SRC, /live2d-speech-cadence/)
+  assert.match(UI_SRC, /data-due/)
+  assert.match(UI_SRC, /silentReasonText/)
+  assert.equal(silentReasonText('cadence-no-observation'), '上一拍没观察到可说的')
+  assert.equal(silentReasonText('muted'), '静音中')
+  assert.equal(silentReasonText('budget:10min'), '说话预算用完了')
+  assert.equal(silentReasonText(''), '')
   // 旧的 runtime-only companion-gap 接口删掉了。
   assert.ok(!UI_SRC.includes('companion-gap'))
   assert.ok(!ROUTES_SRC.includes("op === 'companion-gap'"))

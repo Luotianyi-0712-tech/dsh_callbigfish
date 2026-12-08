@@ -21,7 +21,15 @@ function fakeCompanion() {
     snapshot: () => ({
       ok: true,
       status: 'ready',
-      policy: { minGapSec: 60, passion: 'warm', lastSpokenAt: 1_000_000, nextSpeakAt: 1_060_000, gapRemainingMs: 12_000 },
+      policy: {
+        minGapSec: 60,
+        passion: 'warm',
+        lastSpokenAt: 1_000_000,
+        nextSpeakAt: 1_060_000,
+        gapRemainingMs: 12_000,
+        cadence: { enabled: true, dueAt: 1_060_000, due: false },
+      },
+      lastSilent: { reason: 'cadence-no-observation', at: 999_000 },
       voice: { route: { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high' } },
     }),
   }
@@ -66,6 +74,8 @@ test('GET：设置 + 生效值 + 间隔闸门 + 模型目录一次给齐', async
   assert.equal(body.effective.model.model, 'deepseek-flash')
   assert.equal(body.gate.nextSpeakAt, 1_060_000)
   assert.equal(body.gate.gapRemainingMs, 12_000)
+  assert.deepEqual(body.gate.cadence, { enabled: true, dueAt: 1_060_000, due: false })
+  assert.deepEqual(body.gate.lastSilent, { reason: 'cadence-no-observation', at: 999_000 })
   assert.equal(body.catalogUnavailable, false)
   assert.equal(body.catalog.groups[0].models[0].id, 'deepseek-flash')
 })
