@@ -1410,6 +1410,8 @@ export function registerModelRoute(ctx, config, services = {}, extra = {}) {
     extension: extra.extension || services.extension || null,
     device: extra.device || services.device || null,
     screen: extra.screen || services.screen || null,
+    // 陪伴设置（说话间隔 / 热情程度 / 自选模型）：`op=companion-settings` 用。
+    settings: extra.settings || services.settings || null,
   }
   try {
     if (ctx && ctx.llm && typeof ctx.llm.stream === 'function') {

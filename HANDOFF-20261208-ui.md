@@ -95,3 +95,44 @@
 2. 点「陪伴通话」→ 看鱼是不是先藏 1.5 秒、再在桌宠位置闪条纹成体；点「陪伴设置」→ 选一个模型、把间隔调到 1 分钟、切一次热情档，然后看 `op=companion-settings` 返回值和 `companion-settings.json` 是否落盘。
 
 回滚：`dsh plugin --profile web add C:\Users\luo\.dsh\backups\live2d-fatfish-0.6.9-20261208-152230`（目录形式需要重新 `npm pack`，或者直接 `New-Item -ItemType SymbolicLink` / 复制回 node_modules）。
+
+---
+
+## 7. 2026-12-08 22:10 · 0.7.1：修 `settings-unavailable`
+
+**现象**：设置页整块「设置读不到：settings-unavailable」，三个设置项全不可用。
+
+**根因**：`routes.js` 的 `registerModelRoute()` 自己组装 deps 时**没有透传 `settings`**：
+
+```js
+const deps = { ..., device: extra.device || null, screen: extra.screen || null }   // ← 少了 settings
+```
+
+`index.js` 明明传了 `settings: companionSettings`，但这一层把它丢了，`createModelRoute` 里
+`const companionSettings = deps.settings || null` 恒为 `null` → 每个 `op=companion-settings` 都回
+`{ok:false,reason:'settings-unavailable'}`。单测直接调 `createModelRoute` 并自己塞了 settings，所以没暴露。
+
+**修复**（0.7.1）：deps 补 `settings: extra.settings || services.settings || null`；
+新增回归测试 `test/companion-settings-routes.test.mjs` 最后一条，走**真实入口** `registerModelRoute` 断言
+`built.deps.settings` 存在且 GET 200、不传时 503。
+
+**已部署**：`npm pack` → `dsh plugin --profile web add dsh-live2d-fatfish-0.7.1.tgz` → `plugin_manager`
+停/启 `include:live2d-fatfish`（热重载，无需重启 DSH）。客户端 bundle 无变化，**刷新页面即可**。
+
+> 踩坑：改 `package.json` 用了 PowerShell `Set-Content -Encoding utf8` 会写 BOM，`dsh plugin add` 会报
+> `Unexpected token '﻿'` 并回滚。改 JSON 一律用 node 读写。
+
+## 8. 桌宠 exe / 连接地址 / 浏览器扩展（2026-12-08 22:15）
+
+- **exe**：`E:\apps\FatFish\fatfish-shell.exe`，双击即开（托盘图标出现；托盘菜单：显示/隐藏、切换 host、
+  三档帧率、锁定穿透、全屏缩成小窗、开机自启）。该目录**没有** `fatfish-start.cmd`；计划任务里已有
+  `FatFishRun`（开机/手动启动用）。
+- **重要**：DSH 现在跑在 `127.0.0.1:3082`（对外 `https://node.tail4c9a02.ts.net:8446/`），**不再是 8080**。
+  壳的 `%APPDATA%\fatfish-shell\hosts.json` 里 `main` / `alt` 原来都指向 8080（已死），已备份并改成
+  `http://127.0.0.1:3082`；重启壳后 `/desktop/live2d/status` 返回 `connected:true, clients:1`。
+- 壳的行为：前台有全屏应用时会把鱼藏起来（`fullscreen` 守卫），Chrome 全屏时看不到鱼是预期；托盘「显示窗口」可拉回。
+- **浏览器扩展**：`handoff-20261208/outer/ext`（manifest v3「大肥鱼陪看桥」0.1.3）。**本机 Chrome 里没有装**
+  （`Default/Preferences`、`Secure Preferences` 都没有 fatfish 记录）。装法：`chrome://extensions` → 开发者模式 →
+  「加载已解压的扩展程序」→ 选这个目录；然后点扩展图标，endpoint 填 `http://127.0.0.1:3082`，
+  token 到「陪伴设置 → 扩展 token：复制」拿。manifest 的固定 host_permissions 只有 8080/3080，
+  3082 会走 `optional_host_permissions` 的运行时授权（会弹一次）。

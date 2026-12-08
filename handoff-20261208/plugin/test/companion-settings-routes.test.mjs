@@ -12,7 +12,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createModelRoute } from '../routes.js'
+import { createModelRoute, registerModelRoute } from '../routes.js'
 
 const WEB = '/api/live2d-fatfish'
 
@@ -121,4 +121,19 @@ test('POST：跨站 403；没有设置服务时 503；companion-gap 已删除', 
   }))
   // 未知 op：路由直接答 405（method not allowed），不再是可用的写接口。
   assert.equal(gap.status, 405)
+})
+
+test('真实启动路径：registerModelRoute 必须把 settings 透进 deps（回归）', async () => {
+  const settings = fakeSettings()
+  // 真实宿主走 registerModelRoute；裸 ctx 会提前返回 built（等价于没有 connection 服务的宿主）。
+  const built = registerModelRoute({}, {}, {}, { companion: fakeCompanion(), settings })
+  assert.equal(built.deps.settings, settings, 'settings 必须在 deps 里，否则 op=companion-settings 恒返回 settings-unavailable')
+  const response = await built.handle(new Request(`http://x${WEB}?op=companion-settings`))
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).ok, true)
+
+  // 没传 settings 时仍然是 503（不伪造一个空对象）。
+  const bare = registerModelRoute({}, {}, {}, {})
+  assert.equal(bare.deps.settings, null)
+  assert.equal((await bare.handle(new Request(`http://x${WEB}?op=companion-settings`))).status, 503)
 })
