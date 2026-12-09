@@ -395,3 +395,45 @@ Web：真 Chrome + 真点击 + 4 图 PASS。桌面：只验“桌面页在 Chrom
 3. 用户审核通过前仍不要部署：用户 web profile、E:\apps\FatFish 旧 exe、扩展均未更新。
 
 > 复核段由同一验收员追加；未改任何源码/测试/脚本，未 commit。
+
+---
+
+## 补复核（H29 / release，2026-12-09 19:45）
+
+> 复核人：accept-final（同一独立验收员）；对象：提交 640a999（H29 vision 语言）及其后的文档提交 80c85c6/19dee9b；最终 HEAD 19dee9b。
+> 本节只追加；复核后总体结论不变，且明确为 **“可交用户审核”**（覆盖 §0 与 R4 的总结论表述）。
+
+### R5. H29 vision 提示词跟随语言 —— PASS
+
+- 代码：`src/companion/vision.js:49-67` 新增 `DEFAULT_PROMPT_EN`（与中文 `DEFAULT_PROMPT` 同一套 JSON 契约：scene/comment/intensity/gist 及长度限制）；`:241-245` 用 `resolveLanguage({ configured: cfg.language || config.language })` 选语言，`en` 用英文提示词，其余（含默认）用中文；显式 `vision.prompt` 仍然最高优先。
+- 透传：`src/companion/runtime.js:145-150` 把 `companion.language` 作为 `config.language` 传给 `createVision`；即“陪伴语言”配置生效，而不是只看宿主 env。
+- 测试（按要求原命令）：
+
+    node --test --test-reporter=spec test/companion-screen.test.mjs
+
+  结果：`ok  vision: H29 English companion gets an English prompt (config beats env)`；文件内 24 checks；summary `pass 1 / fail 0`，exit 0。
+- 全量回归：`node scripts/test-all.mjs` → **68/68 test files，16,233 ms，exit 0**。
+- 结论：H29 的快捷键径（中文默认、英文 companion 英文提示词、显式 prompt 覆盖）已实现且有测试；此前 delivery §4 的“H29 vision 未做”已不再成立，相关文档已由 80c85c6 更新。
+
+### R6. 壳 release 构建 —— PASS（产物核对；仍**未部署/未运行时点验**）
+
+| 项 | 实测 |
+|---|---|
+| 产物路径 | `handoff-20261208/shell/src-tauri/target/release/fatfish-shell.exe` |
+| 大小 | **5,204,992 B** |
+| 修改时间 | 2026/12/9 19:42:30 |
+| sha256 | `5c510808f1be5e4110357d69b7c182a5a1dd0e768e7050e1a465168e69e6de40`（与 Lead 给的 5c5108…de40 一致） |
+| 用户运行中 exe | `E:\apps\FatFish\fatfish-shell.exe`：5,208,064 B / `ef8406a6…e4be4` / 2026-12-07 23:00 —— **仍是旧版** |
+
+- 判定：release **构建** PASS（产物存在、大小/哈希与报告一致）；**未部署**，所以 Tauri 壳运行时（窗口 fit / 托盘 / WebView2 / 29 命令）仍为 **未验**，不能把“构建成功”等同于“运行时验收通过”。
+- 证据边界：本报告此前只验了 `cargo check/test` + 桌面页在 Chrome（无 Tauri）冒烟；新 release exe 未启动过。若用户要求桌面壳运行时签收，建议把新 exe 复制为旁路文件名（不覆盖 `E:\apps\FatFish` 旧 exe）启动一次，走“舞台 ready + fit/缩放 + 通话 HUD”点击并截图；本轮不擅自部署。
+
+### R7. 补复核后总体结论
+
+**仍为 PASS，可交用户审核。** F-1/F-2 已修，H29 已补且测试覆盖，release 产物可核对；68/68、npm run check、desktop-routes 19/19 全绿。唯一保留的“未验”仍是 Tauri 壳运行时与双屏/无显示器真机——已如实标注，不折算 PASS。
+
+补充建议（不阻塞）：
+1. 新 release exe 先旁路启动做一次运行时点验，再决定部署；覆盖旧 exe 前保留 `.bak` 并写回滚。
+2. 历史 token 仍建议轮换（git 历史 16aa4ee 仍有旧值；交付 patch 已打码）。
+
+> 补复核段由同一验收员追加；未改任何源码/测试/脚本，未 commit。
