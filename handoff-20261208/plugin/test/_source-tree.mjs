@@ -37,10 +37,12 @@ function listSources(abs, out) {
     throw error
   }
   if (stat.isDirectory()) {
-    for (const name of readdirSync(abs).sort()) {
-      if (!name.endsWith('.js')) continue
-      listSources(path.join(abs, name), out)
-    }
+    // Recurse through every entry, including *nested* directories: the split puts
+    // modules under src/companion/ui/{pages,panels}/, src/host/{ops,desktop}/ and
+    // friends. Filtering on ".js" here used to skip those entirely, so a tree
+    // fixture silently covered one level only. Non-.js files are still skipped by
+    // the isFile() branch below.
+    for (const name of readdirSync(abs).sort()) listSources(path.join(abs, name), out)
     return
   }
   if (stat.isFile() && abs.endsWith('.js')) out.add(path.normalize(abs))
