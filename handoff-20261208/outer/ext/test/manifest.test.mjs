@@ -49,10 +49,10 @@ function extensionId(key) {
 
 const ID = extensionId(manifest.key)
 
-test('manifest：MV3 / 名称 / 版本 0.2.0 / 最低 Chrome', () => {
+test('manifest：MV3 / 名称 / 版本 0.2.1 / 最低 Chrome', () => {
   assert.equal(manifest.manifest_version, 3)
   assert.equal(manifest.name, '大肥鱼陪看桥')
-  assert.equal(manifest.version, '0.2.0')
+  assert.equal(manifest.version, '0.2.1')
   assert.ok(Number(manifest.minimum_chrome_version) >= 116)
 })
 

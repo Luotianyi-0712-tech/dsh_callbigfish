@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "大肥鱼陪看桥",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "只读上报当前标签页视频进度给 DSH 宿主（大肥鱼陪看）。支持任意主机/端口，跨主机会在保存时申请授权。不截图、不点击、不注入页面。",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs2eCR4fvsgPcs2IcjAOiUqRe2cBlzefUp/KNqCgYOcyWGbDtIweNlQ3CA/eXbs2/jK5R1LHrLfwsMRwImIJ/45fVQPYBTu09PsYIdGM89lfgoibwpzaZFLyN/VciTS/4ASOuMuq9Gqd1UjVrE2lfZtxNsIIBYQ1KtrWy5X3sHcjgLfJNY0kIwyBhltMKBOv/hNaud2MjOgQh0NuE5x6l0jTNw6XKgMXheprvX5pLCypMoJBlHHUn4un4e5cTxb7mezDcGrJ6NVS/D6Iez/7b9ir/YrMpkyo0Gb7rb8JiyCRaoxC/ZpdK+cS0sg75bkFVN865JKAb9l3SKHmgCUPaHwIDAQAB",
