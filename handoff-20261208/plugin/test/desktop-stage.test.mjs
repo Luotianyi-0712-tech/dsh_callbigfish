@@ -38,7 +38,18 @@ import {
   patchAssetNetwork,
   rewriteAssetUrl,
 } from '../src/desktop-stage.js'
+import { CALL_POLL_MAX_FAILURES, CALL_POLL_MS, CALL_STATUS_URL } from '../src/desktop/pure/constants.js'
 import { createBusClient } from '../src/bus-client.js'
+
+test('call HUD fallback poll constants are defined (regression: deleted definitions)', () => {
+  // 33205f0 deleted these three constants but left three references in the call
+  // boot path; the online `mount()` then threw ReferenceError before the stage
+  // could report ready. They live in the pure constants module now, and this
+  // test is the guard against another silent deletion.
+  assert.equal(CALL_STATUS_URL, '/desktop/live2d/call')
+  assert.equal(CALL_POLL_MS, 1000)
+  assert.equal(CALL_POLL_MAX_FAILURES, 3)
+})
 
 /* ------------------------------------------------------------------ */
 /* asset rewrite (stage-page.js parity)                                */
