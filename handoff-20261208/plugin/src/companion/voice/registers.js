@@ -150,18 +150,3 @@ export function buildVoiceSystemPrompt({ mode = 'watch', ownerReplied = false } 
   parts.push('', renderExamples(examples))
   return parts.join('\n')
 }
-
-export const REGISTER_TEXT = Object.freeze({
-  identity: IDENTITY,
-  watch: WATCH_CARD,
-  watchReply: WATCH_REPLY_NOTE,
-  call: CALL_CARD,
-  banter: BANTER_CARD,
-  output: OUTPUT_CONTRACT,
-})
-
-export const REGISTER_EXAMPLES = Object.freeze({
-  watch: WATCH_EXAMPLES,
-  call: CALL_EXAMPLES,
-  banter: BANTER_EXAMPLES,
-})

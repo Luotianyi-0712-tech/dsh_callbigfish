@@ -73,14 +73,6 @@ export const DEFAULT = {
 
 export const FACE_KEYS = ['key1', 'key2', 'key3', 'key4', 'key5', 'key6', 'key7', 'key8', 'key9', 'key10', 'key11', 'key12', 'key13']
 
-export const POSE_KEYS = [
-  'AngleX', 'AngleY', 'AngleZ', 'PositionX', 'PositionY', 'PositionZ', 'LeanInput',
-  'Movement1', 'Movement2', 'Movement3', 'ParamEyeBallX', 'ParamEyeBallY',
-  'ParamMouthOpenY', 'ParamMouthForm', 'ParamEyeLOpen', 'ParamEyeROpen',
-  'ParamBodyAngleX', 'ParamBodyAngleY', 'ParamBodyAngleZ',
-  'ParamAngleX', 'ParamAngleY', 'ParamAngleZ',
-]
-
 export const EMOTION_ATOMS = {
   neutral: {},
   happy: { key7: 1 },
@@ -260,8 +252,6 @@ export const HAND_NEUTRAL_PARAMS = {
   Param56: 1, Param57: 0, Param59: 0, Param60: 0, Param61: 0, Param62: 0,
 }
 
-/** How long a cue's `look` owns the eyes. */
-export const LOOK_HOLD_MS = 1500
 export const MOTION_SETTLE_MS = 1320
 export const MASK_INTERVAL_MS = 250
 export const MASK_MAX_WIDTH = 180
@@ -733,7 +723,7 @@ function ensureCore(url = CORE_URL) {
 }
 
 export async function createRenderer(container, options = {}) {
-  const { onReady, onError, onAlphaMask } = options
+  const { onReady, onError } = options
   // R10 M6: the offline stage supplies a bundled model/core base (assets are
   // served by the app next to the page, not by a DSH host route).
   const modelUrl = typeof options.modelUrl === 'string' && options.modelUrl ? options.modelUrl : MODEL_URL
@@ -904,7 +894,6 @@ export async function createRenderer(container, options = {}) {
       v3,
 
       handTimer: 0,
-      maskTimer: 0,
       disposed: false,
       paused: false,
       lastOutfit: 'P1',
@@ -1500,7 +1489,6 @@ export async function createRenderer(container, options = {}) {
         if (state.disposed) return
         state.disposed = true
         window.clearTimeout(state.handTimer)
-        window.clearInterval(state.maskTimer)
         observer.disconnect()
         try { app.ticker.remove(tickHandler) } catch {}
         try { app.ticker.stop() } catch {}
@@ -1534,16 +1522,6 @@ export async function createRenderer(container, options = {}) {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', visibilityHandler)
       if (document.hidden && pauseOnHidden) app.ticker.stop()
-    }
-
-    if (typeof onAlphaMask === 'function') {
-      const sample = () => {
-        if (state.disposed || state.paused || (typeof document !== 'undefined' && document.hidden)) return
-        const mask = state.getAlphaMask(true)
-        if (mask) onAlphaMask(mask)
-      }
-      state.maskTimer = window.setInterval(sample, MASK_INTERVAL_MS)
-      sample()
     }
 
     onReady?.(state)

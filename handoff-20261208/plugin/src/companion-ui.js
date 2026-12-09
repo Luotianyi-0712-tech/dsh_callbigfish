@@ -211,14 +211,12 @@ export function SettingsIcon({ size = 18, color = 'currentColor', title = '' } =
 
 /** 大肥鱼本体：直接用系统鲸鱼 emoji（不再手画剪影，也不引图片）。 */
 export const WHALE_GLYPH = '🐳'
-/** 系统 emoji 字体栈：`color` 不再影响 emoji，参数保留以兼容调用方。 */
+/** 系统 emoji 字体栈（颜色由 emoji 自带，没有 color 参数）。 */
 export const WHALE_EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'
 
 /** 空态 / 徽标 / 设置页会话卡共用的大肥鱼标记。 */
-export function WhaleMark({ size = 96, color = TOKENS.signal, title = '' } = {}) {
+export function WhaleMark({ size = 96, title = '' } = {}) {
   if (!React) return null
-  // `color` is accepted for API compatibility; system emoji carry their own palette.
-  void color
   return el('span', {
     'data-fatfish-whale': 'emoji',
     role: title ? 'img' : undefined,

@@ -44,13 +44,12 @@ const REACT_FILES = {
   dom: 'react-dom.production.min.js',
 }
 
+// vendor/react/ is committed, so a fresh clone builds without the author's
+// lab/ tree. FATFISH_REACT_DIR can still point at a different React 18 copy.
 async function findVendored(name) {
   const dirs = [
     process.env.FATFISH_REACT_DIR,
-    path.join(root, 'lab', 'voice', 'harness'),        // plugin/lab/... (if a plugin-local lab exists)
-    path.join(root, '..', 'lab', 'voice', 'harness'),  // repo/lab/voice/harness (current home)
-    path.join(root, '..', 'lab', 'public'),
-    path.join(root, '..', '.task', 'desktop-v2', 'spike', 'vendor'),
+    path.join(root, 'vendor', 'react'),
   ].filter(Boolean)
   for (const dir of dirs) {
     const file = path.join(dir, name)

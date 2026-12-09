@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { EMOTIONS } from './contract.js'
 import { createPlanner } from './planner.js'
 import { handleScreenOcrRequest } from './screen/ocr.js'
 import { buildMemoryBrief } from './memory/select.js'
@@ -365,9 +366,7 @@ export function createCompanionFeed({ bus = null, now = () => Date.now() } = {})
  */
 export const COMPANION_SAY_MAX_CHARS = 200
 export const COMPANION_SAY_DEDUPE_MS = 10_000
-const COMPANION_SAY_EMOTIONS = new Set([
-  'neutral', 'happy', 'excited', 'shy', 'sad', 'angry', 'smug', 'confused', 'surprised', 'love',
-])
+const COMPANION_SAY_EMOTIONS = new Set(EMOTIONS)
 
 /**
  * Build the `say` function once per route table (so the 10 s same-text dedupe

@@ -284,7 +284,6 @@ export function createCompanionRuntime({
       config: companion,
       logger,
       now,
-      random,
       sessionId,
       voice,
       isMainBusy: () => mainBusy,

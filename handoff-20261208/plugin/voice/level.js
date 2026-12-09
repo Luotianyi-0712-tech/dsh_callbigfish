@@ -88,16 +88,6 @@ export function rmsWindows(pcm, { sampleRate = 24000, windowMs = DEFAULT_WINDOW_
   return out
 }
 
-/** Peak absolute sample, for drawing waveforms without normalising per pixel. */
-export function peakOfFloat32(samples) {
-  let peak = 0
-  for (let i = 0; i < samples.length; i++) {
-    const v = Math.abs(samples[i])
-    if (v > peak) peak = v
-  }
-  return peak
-}
-
 /**
  * Which sentence is being spoken at `tSec`. Clamped to the last entry, because
  * the tail of a WAV (trailing silence) still belongs to the last line.

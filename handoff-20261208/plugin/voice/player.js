@@ -250,8 +250,7 @@ export function createVoicePlayer(options = {}) {
   }
 
   /** Read the analyser once and emit the smoothed level. */
-  function sample(atMs = now()) {
-    void atMs
+  function sample() {
     if (!state.playing) return 0
     if (audio && Number.isFinite(audio.currentTime) && audio.currentTime >= 0) {
       state.currentTimeMs = Math.round(audio.currentTime * 1000)

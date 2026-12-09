@@ -218,11 +218,12 @@ test('words: ten spot checks match Body.cs values, direction and size', () => {
 })
 
 test('moods: 39 recipes (36 ported + 摇曳 + curious/focus), idle and sleepy lists', () => {
-  const { MOODS, PORTED_MOOD_COUNT, IDLE_MOODS, SLEEPY, EXTRA_MOODS } = moods
-  assert.equal(PORTED_MOOD_COUNT, 36)
+  const { MOODS, IDLE_MOODS, SLEEPY } = moods
+  // 36 recipes come from DeepFish; 摇曳 + curious/focus were added on top.
+  const added = ['摇曳', 'curious', 'focus']
   assert.equal(Object.keys(MOODS).length, 39)
+  assert.equal(Object.keys(MOODS).filter(name => !added.includes(name)).length, 36)
   assert.deepEqual(Object.keys(MOODS).slice(-2), ['curious', 'focus'])
-  assert.deepEqual([...EXTRA_MOODS], ['curious', 'focus'])
   assert.equal(IDLE_MOODS.length, 12)
   assert.equal(new Set(IDLE_MOODS).size, 12)
   assert.equal(SLEEPY.length, 2)
@@ -291,10 +292,9 @@ test('moods: toPoses gives pose-player body channels, look and transition length
 })
 
 test('VTS: 40 settings, 39 mappings, the eight core pairs are present', () => {
-  assert.equal(vts.VTS_SOURCE_COUNT, 40)
   assert.equal(vtsData.VTS_SETTINGS.length, 40)
   assert.equal(vts.VTS_MAPPINGS.length, 39)
-  assert.equal(vts.VTS_MAPPED_COUNT, 39)
+  assert.equal(vtsData.VTS_SETTINGS.filter(setting => setting.input).length, 39, 'only the ParamBreath row is unmapped')
 
   const breathing = vtsData.VTS_SETTINGS.filter(setting => setting.input === '')
   assert.equal(breathing.length, 1)
@@ -381,7 +381,9 @@ test('content: nine source files, generated counts, no empty lines or 老大', (
   const files = readdirSync(contentDir).filter(name => name.endsWith('.txt')).sort()
   assert.deepEqual(files, CONTENT_FILES.map(kind => `${kind}.txt`).sort())
 
-  assert.deepEqual({ ...content.CONTENT_COUNTS }, { ...EXPECTED_COUNTS })
+  const counts = {}
+  for (const entry of content.CONTENT) counts[entry.kind] = (counts[entry.kind] || 0) + 1
+  assert.deepEqual(counts, { ...EXPECTED_COUNTS })
   assert.equal(content.CONTENT.length, EXPECTED_TOTAL)
 
   for (const entry of content.CONTENT) {

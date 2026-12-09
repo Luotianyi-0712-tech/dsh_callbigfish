@@ -14,8 +14,8 @@ export { EXPRESSIONS } from './expression-layer.js'
 
 // Runtime layers the page composes (S4/S5/S6). Exported so an external harness
 // can build the same stack without importing each module by path.
-export { createBody, OVERLAY_KEYS } from './body-dsl.js'
-export { createLine, ACTION_CPS, DISPLAY_CPS } from './line.js'
+export { createBody } from './body-dsl.js'
+export { createLine } from './line.js'
 export { createView } from './view.js'
 export { createBehavior } from './behavior.js'
 export { createContent } from './content.js'

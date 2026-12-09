@@ -224,9 +224,6 @@ function generate() {
   for (const entry of all) lines.push(`  Object.freeze(${JSON.stringify(entry)}),`)
   lines.push('])')
   lines.push('')
-  lines.push('/** Entries per source file; kept in the generated module for quick audits. */')
-  lines.push(`export const CONTENT_COUNTS = Object.freeze(${JSON.stringify(counts)})`)
-  lines.push('')
   const text = lines.join('\n')
 
   let previous = null

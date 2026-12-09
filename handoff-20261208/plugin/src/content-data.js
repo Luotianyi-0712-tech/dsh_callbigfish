@@ -518,6 +518,3 @@ export const CONTENT = Object.freeze([
   Object.freeze({"name":"头晕重","text":"再转下去，我就要变成鱼丸了……","cue":null,"prop":null,"condition":null,"seconds":null,"kind":"dizzy"}),
   Object.freeze({"name":"欢迎","text":"〔看过来 微笑〕嗨，主人！我是大肥鱼，〔微点头〕从今天起就住在这里啦。／〔看过来 微笑〕想让我先躲起来的话，跟我说一声就好。／〔竖手指〕想调体型、大小这些，面板里都有，〔放下手 眨单眼〕可以慢慢看看哦~／〔抚胸 眯眼笑 微笑 低头 前倾〕所以，很高兴与你相遇。〔站直 正视 放下手 笑眼 看过来〕今天想一起做些什么〔慢歪一下头 慢单左眨眼 默认眼〕吗？","cue":null,"prop":null,"condition":null,"seconds":2,"kind":"welcome"}),
 ])
-
-/** Entries per source file; kept in the generated module for quick audits. */
-export const CONTENT_COUNTS = Object.freeze({"mutter":146,"skits":111,"touch":55,"events":126,"alarms":22,"stroke":22,"hover":20,"dizzy":10,"welcome":1})

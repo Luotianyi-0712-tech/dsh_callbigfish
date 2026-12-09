@@ -87,8 +87,6 @@ export function createReplyRouter({ bus, sessionId, sceneState, policy, now = Da
     turn = null,
     text = '',
     at,
-    source = 'companion',
-    observation = null,
     emotion = null,
     intensity = null,
     beats = null,
@@ -96,8 +94,6 @@ export function createReplyRouter({ bus, sessionId, sceneState, policy, now = Da
   } = {}) {
     const stamp = Number.isFinite(at) ? at : clock()
     const trimmed = typeof text === 'string' ? text.trim() : ''
-    void source
-    void observation
 
     if (trimmed.length === 0) return { published: false, reason: 'empty-text' }
 

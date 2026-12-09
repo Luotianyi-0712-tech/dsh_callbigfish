@@ -27,9 +27,6 @@
  */
 import { VTS_SETTINGS } from './vts-data.js'
 
-/** Entries in the author's file, including the skipped breathing row. */
-export const VTS_SOURCE_COUNT = VTS_SETTINGS.length
-
 /** The entries that actually map an input (39 of 40). */
 export const VTS_MAPPINGS = Object.freeze(
   VTS_SETTINGS.filter(setting => setting.input).map(setting => Object.freeze({
@@ -45,8 +42,6 @@ export const VTS_MAPPINGS = Object.freeze(
     smoothing: setting.smoothing,
   })),
 )
-
-export const VTS_MAPPED_COUNT = VTS_MAPPINGS.length
 
 function clamp(value, a, b) {
   const low = Math.min(a, b)

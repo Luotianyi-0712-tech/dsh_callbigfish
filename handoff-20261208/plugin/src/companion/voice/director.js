@@ -19,8 +19,6 @@ import { hasObservationMaterial } from '../observation.js'
 
 const MINUTE = 60_000
 
-export const ACTS = Object.freeze(['reply', 'continue', 'react', 'open', 'backchannel', 'silent'])
-
 function compact(value) {
   return String(value || '')
     .replace(/[「」『』"'“”‘’，。！？!?、；;：:\s]/g, '')

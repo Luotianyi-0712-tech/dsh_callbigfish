@@ -11,6 +11,10 @@
  * module is committed so the runtime never parses 140 KB of JSON.
  *
  * Usage: node scripts/build-vts.mjs [path/to/model.vtube.json]
+ *
+ * Without an explicit path, a missing model file is not an error: the generated
+ * module is committed, so a fresh clone / another machine still builds. An
+ * explicitly passed path that cannot be read is always an error.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -20,7 +24,8 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
 const projectRoot = path.resolve(pluginRoot, '..')
 const defaultSource = path.join(projectRoot, 'DeepSeek免费公皮', 'DeepSeek', '大肥鱼.vtube.json')
-const source = path.resolve(process.argv[2] || defaultSource)
+const explicitSource = process.argv[2]
+const source = path.resolve(explicitSource || defaultSource)
 const target = path.join(pluginRoot, 'src', 'motion', 'v3', 'vts-data.js')
 
 function round(value) {
@@ -39,6 +44,19 @@ function main() {
   try {
     raw = readFileSync(source, 'utf8')
   } catch (error) {
+    if (!explicitSource) {
+      // The generated module is committed; keep it instead of failing a fresh
+      // clone where the author's model file does not exist.
+      try {
+        readFileSync(target, 'utf8')
+      } catch {
+        console.error(`build-vts: cannot read ${source} and the committed target is missing`)
+        console.error('  Pass the model .vtube.json path as the first argument.')
+        process.exit(1)
+      }
+      console.warn(`build-vts: source missing (${source}); keeping committed ${path.relative(projectRoot, target)}`)
+      return
+    }
     console.error(`build-vts: cannot read ${source}`)
     console.error(`  ${error.message}`)
     console.error('  Pass the model .vtube.json path as the first argument if it moved.')

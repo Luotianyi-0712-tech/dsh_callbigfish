@@ -536,5 +536,3 @@ export function VoicePanel(props = {}) {
     '提示：浏览器要求首次播放由用户手势触发；若返回 blocked，请再点一次播放测试。'),
   )
 }
-
-export default VoicePanel

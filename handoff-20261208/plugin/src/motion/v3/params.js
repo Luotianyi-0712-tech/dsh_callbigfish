@@ -12,7 +12,7 @@
  * expensive "reset 509 params then apply" dance.
  */
 import { PHYSICS_OUTPUT_SET } from './physics-outputs.js'
-import { PARAM_RANGES, clampParam } from './param-ranges.js'
+import { clampParam } from './param-ranges.js'
 
 /** Channels the pose player animates (body-only; face is the expression layer). */
 export const BODY_CHANNELS = Object.freeze([
@@ -20,34 +20,6 @@ export const BODY_CHANNELS = Object.freeze([
   'PositionX', 'PositionY', 'PositionZ',
   'LeanInput',
 ])
-
-/** Continuous face atoms the expression layer may sum (see FACE-RIG.md §3.1). */
-export const FACE_ATOM_CHANNELS = Object.freeze([
-  'EyeSmile',
-  'ParamBrowLY', 'ParamBrowRY', 'BrowInnerUp',
-  'ParamMouthForm', 'MouthSmile_L', 'MouthSmile_R',
-  'CheeckPuff', 'JawOpen',
-])
-
-/** 0/1 switches: combined with max(), never summed. */
-export const SWITCH_CHANNELS = Object.freeze([
-  'key1', 'key2', 'key3', 'key4', 'key5', 'key6', 'key7',
-  'key8', 'key9', 'key10', 'key11', 'key12', 'key13',
-  'Movement1', 'Movement2', 'Movement3',
-  'Clothes1', 'Clothes2', 'Clothes3', 'Clothes4', 'Clothes5',
-  'Param56', 'Param57',
-])
-
-/** Hand/arm direct parameters (values taken from the shipped HandSwitch
- *  motions' last frames — see plugin/src/renderer.js HAND_HOLD_PARAMS). */
-export const HAND_CHANNELS = Object.freeze([
-  'Param36', 'Param39', 'Param40', 'Param41', 'Param42', 'Param43',
-  'Param59', 'Param60', 'Param61', 'Param62',
-])
-
-/** Eye-ball / eyelid channels: gaze + blink own these. */
-export const GAZE_CHANNELS = Object.freeze(['ParamEyeBallX', 'ParamEyeBallY'])
-export const EYELID_CHANNELS = Object.freeze(['ParamEyeLOpen', 'ParamEyeROpen'])
 
 /**
  * Rest state. Keep this in sync with lab DEFAULT / PERFORMANCE-SPEC §2:
@@ -78,26 +50,6 @@ export const NEUTRAL = Object.freeze({
 /** True when a parameter is recomputed by the physics pass every frame. */
 export function isPhysicsOutput(id) {
   return PHYSICS_OUTPUT_SET.has(id)
-}
-
-/** True when a parameter exists in the moc3 (509 known ids). */
-export function isKnownParam(id) {
-  return Object.prototype.hasOwnProperty.call(PARAM_RANGES, id)
-}
-
-/**
- * Clamp to the model's declared min/max. Values outside are a common source of
- * "the mesh exploded" bugs, so claiming is deterministic rather than trusting
- * the caller.
- */
-export function clampMap(map = {}) {
-  const out = {}
-  for (const [id, value] of Object.entries(map)) {
-    const n = Number(value)
-    if (!Number.isFinite(n)) continue
-    out[id] = clampParam(id, n)
-  }
-  return out
 }
 
 /**

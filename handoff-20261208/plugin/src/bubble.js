@@ -467,4 +467,3 @@ export function SpeechBubble({ text = '', visible, anchor, onSkip, theme = 'auto
 }
 
 export { LINE_HEIGHT, MAX_LINES }
-export default SpeechBubble

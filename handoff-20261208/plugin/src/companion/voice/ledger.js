@@ -604,8 +604,3 @@ function hashString(value) {
   }
   return hash
 }
-
-/** Exposed for tests: a stable, small ledger without disk. */
-export function memoryLedger({ now = Date.now, config = {} } = {}) {
-  return createDialogueLedger({ now, config })
-}

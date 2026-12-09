@@ -403,10 +403,9 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
     return getDnd()
   }
 
-  function noteUserActivity({ at, sessionId = null } = {}) {
+  function noteUserActivity({ at } = {}) {
     lastUserActivityAt = Number.isFinite(at) ? at : clock()
     ignoredStreak = 0
-    void sessionId
   }
 
   function muteFor(ms, reason = 'user') {
@@ -465,7 +464,7 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
       : { ok: false, reason: 'chance', chance, tier, waitUntil: null }
   }
 
-  function canSpeak({ source, text = '', intensity = 5, hash = null, at, isUserTurn = false } = {}) {
+  function canSpeak({ intensity = 5, hash = null, at, isUserTurn = false } = {}) {
     const stamp = Number.isFinite(at) ? at : clock()
     prune(stamp)
     const tier = intensityTier(intensity)
@@ -478,8 +477,6 @@ export function createCompanionPolicy({ config = {}, now = Date.now, random = Ma
       tier,
       cadence,
     })
-    void source
-    void text
 
     if (isMuted(stamp)) return blocked('muted', mutedUntil)
     // 安静档优先于节拍：两者同时设了的时候，用户显式选的档位（只在被叫到时说话）

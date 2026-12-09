@@ -520,8 +520,3 @@ export function clampParam(id, value) {
   if (!r) return n
   return Math.min(r[1], Math.max(r[0], n))
 }
-
-export function defaultParam(id) {
-  const r = PARAM_RANGES[id]
-  return r ? r[2] : 0
-}

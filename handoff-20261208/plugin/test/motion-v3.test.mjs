@@ -34,9 +34,8 @@ import { createComposer } from '../src/motion/v3/compose-v3.js'
 import { toPoses } from '../src/motion/v3/moods.js'
 import { stepSpring, SPRING_MAX_DT } from '../src/motion/v3/spring.js'
 import { FLASH_MAX_MS } from '../src/motion/v3/expression-layer.js'
-import { PHYSICS_OUTPUT_SET, NEUTRAL } from '../src/motion/v3/params.js'
+import { PHYSICS_OUTPUT_SET, NEUTRAL, isPhysicsOutput } from '../src/motion/v3/params.js'
 import { clampParam } from '../src/motion/v3/param-ranges.js'
-import { assertWritable, isForbiddenWrite } from '../shared/model-params.js'
 
 const STEP = 1000 / 60
 const CONTEXT_IDLE = { context: 'idle' }
@@ -90,7 +89,7 @@ test('engine: 60 s at 60 Hz is finite, in range, and never writes physics output
       // clampParam is the identity on every composed value: nothing escapes the
       // moc3 min/max table.
       assert.equal(clampParam(id, value), value, `${id}=${value} outside model range`)
-      assert.equal(isForbiddenWrite(id), false, `engine wrote forbidden ${id}`)
+      assert.equal(isPhysicsOutput(id), false, `engine wrote physics output ${id}`)
       assert.equal(PHYSICS_OUTPUT_SET.has(id), false, `engine wrote physics output ${id}`)
       seen.add(id)
     }
@@ -124,8 +123,8 @@ test('compose: ParamAngle*/ParamBodyAngle* are rejected, not silently written', 
     },
     expression: { ParamBrowLAngle: 1 },
   })
-  // The composer rejects by the physics-output table; the shared blacklist is
-  // the renderer's second line of defence and covers every head/body output.
+  // The composer rejects by the generated physics-output table, which is the
+  // single source of truth for every head/body output.
   const rejectedIds = [...PHYSICS_HEAD_KEYS, 'ParamBodyAngleX']
   for (const id of rejectedIds) {
     assert.ok(rejected.includes(id), `${id} should be rejected`)
@@ -135,10 +134,9 @@ test('compose: ParamAngle*/ParamBodyAngle* are rejected, not silently written', 
   assert.deepEqual(Object.keys(params).filter(id => PHYSICS_OUTPUT_SET.has(id)), [])
 
   for (const id of [...PHYSICS_HEAD_KEYS, ...PHYSICS_BODY_KEYS]) {
-    assert.equal(isForbiddenWrite(id), true, `${id} must be blacklisted`)
-    assert.throws(() => assertWritable(id), /physics output/)
+    assert.equal(isPhysicsOutput(id), true, `${id} must be a physics output`)
   }
-  assert.equal(assertWritable('AngleX'), 'AngleX')
+  assert.equal(isPhysicsOutput('AngleX'), false, 'controller inputs stay writable')
 
   // A normal frame starts from the neutral rest state (no stale data).
   const rest = composer.compose({})

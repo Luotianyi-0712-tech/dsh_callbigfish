@@ -288,12 +288,6 @@ export const IDLE_MOODS = Object.freeze(['张望', '哼歌', '害羞', '得意',
 /** Behavior.cs:81 — late at night these weigh four times as much. */
 export const SLEEPY = Object.freeze(['打哈欠', '打瞌睡'])
 
-/** 36 ported from DeepFish; `MOODS` has 38 including curious/focus. */
-export const PORTED_MOOD_COUNT = 36
-
-/** The two owner-requested idle moods added on top of the ported set. */
-export const EXTRA_MOODS = Object.freeze(['curious', 'focus'])
-
 /** DeepFish input name → pose-player body channel. Face params stay in the mood. */
 const POSE_CHANNEL_OF = Object.freeze({
   FaceAngleX: 'AngleX',

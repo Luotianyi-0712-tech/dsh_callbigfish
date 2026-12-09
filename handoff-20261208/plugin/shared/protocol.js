@@ -35,18 +35,6 @@ export const EVENTS = Object.freeze({
 /** All event names, in the order the contract documents them. */
 export const EVENT_TYPES = Object.freeze(Object.values(EVENTS))
 
-const EVENT_SET = new Set(EVENT_TYPES)
-
-/** Reconnect delay advertised to SSE clients. */
-export const SSE_RETRY_MS = 3000
-
-/** Heartbeat cadence for an idle SSE connection. */
-export const PING_INTERVAL_MS = 15000
-
-export function isEventType(type) {
-  return typeof type === 'string' && EVENT_SET.has(type)
-}
-
 /** Build the SSE `id:` payload for a frame. Returns null when it cannot. */
 export function formatEventId(epoch, seq) {
   if (typeof epoch !== 'string' || epoch.length === 0) return null

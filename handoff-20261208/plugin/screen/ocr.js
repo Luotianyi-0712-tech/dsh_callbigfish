@@ -14,7 +14,7 @@
  *   200 { "ok": false, "reason": "timeout" | "ocr-unavailable" | "bad-image" | ... }
  *   400 invalid json / missing image, 413 payload too large, 503 no OCR engine
  *
- * `createRemoteOcr` in ocr-client.js is the matching browser client.
+ * The Host mounts this through `handleScreenOcrRequest` in `routes.js`.
  */
 
 import { createRequire } from 'node:module'

@@ -103,14 +103,12 @@ export function createSessionBridge({
   config = {},
   logger = null,
   now = Date.now,
-  random = Math.random,
   sessionId = 'live2d-companion-web',
   voice = null,
   isMainBusy = null,
   getCall = null,
 } = {}) {
   const clock = typeof now === 'function' ? now : Date.now
-  void random
   const sessionConfig = { ...SESSION_DEFAULTS, ...(config.session ?? {}) }
   const targetId = sessionConfig.sessionId || sessionId
   const queueMax = Math.max(1, Math.floor(positiveOr(sessionConfig.queueMax, SESSION_DEFAULTS.queueMax)))
@@ -322,8 +320,6 @@ export function createSessionBridge({
     }
 
     const verdict = policy.canSpeak({
-      source: 'companion',
-      text,
       intensity: Number.isFinite(observation?.intensity) ? observation.intensity : 5,
       hash: typeof observation?.hash === 'string' ? observation.hash : null,
       at: stamp,
@@ -668,8 +664,6 @@ export function createSessionBridge({
     // turn should not waste a request, and the ledger must only record lines
     // that were actually allowed to be spoken.
     const verdict = policy.canSpeak({
-      source: 'companion',
-      text: '',
       intensity: Number.isFinite(Number(observation.intensity)) ? Number(observation.intensity) : 5,
       hash: observation.hash,
       at,
@@ -751,8 +745,6 @@ export function createSessionBridge({
       // 说话间隔是硬规则：模型调用和等主回复都会花时间，发布前再过一遍闸门，
       // 任何一句都不会落在间隔里。
       const gate = policy.canSpeak({
-        source: 'companion',
-        text: result.text,
         intensity: Number.isFinite(result.intensity) ? result.intensity : 5,
         hash: typeof observation?.hash === 'string' ? observation.hash : null,
         at: clock(),
@@ -849,7 +841,7 @@ export function createSessionBridge({
 
     // 用户显式关掉的（静音 / 安静时段 / 安静档 / 硬 DND）先报：这是「为什么没说」
     // 里最该被看见的那一条。节拍模式下这个闸门不会看强度 / 预算。
-    const gate = policy.canSpeak({ source: 'companion', text: '', intensity: 5, hash: null, at: stamp })
+    const gate = policy.canSpeak({ intensity: 5, hash: null, at: stamp })
     if (!gate.ok) {
       lastSilent = { reason: gate.reason, at: stamp }
       return { ok: false, reason: gate.reason, waitUntil: gate.waitUntil, dueAt: cadence.dueAt }

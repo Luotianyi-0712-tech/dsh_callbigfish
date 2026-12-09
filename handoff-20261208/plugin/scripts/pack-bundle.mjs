@@ -61,23 +61,21 @@ const REQUIRED = [
   'package/src/bubble.js',
   'package/src/motion/v3/content.js',
   'package/src/motion/v3/behavior.js',
-  'package/src/screen-runtime.js',
   'package/src/panels.js',
   'package/src/voice-panel.js',
-  'package/screen/capture.js',
-  'package/screen/pipeline.js',
-  'package/screen/srt.js',
-  'package/screen/ocr-client.js',
   'package/memory/store.js',
-  'package/companion/director.js',
-  'package/companion/emotion.js',
+  'package/screen/ocr.js',
   'package/voice/player.js',
   'package/voice/service.js',
   'package/shared/plan.js',
 ]
 
+// npm is a .cmd shim on Windows and cannot be spawned directly.
+const IS_WIN = process.platform === 'win32'
+
 function run(cmd, args, options = {}) {
-  return execFileSync(cmd, args, { cwd: PLUGIN, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options })
+  const [file, argv] = IS_WIN && cmd === 'npm' ? ['cmd.exe', ['/d', '/s', '/c', 'npm', ...args]] : [cmd, args]
+  return execFileSync(file, argv, { cwd: PLUGIN, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options })
 }
 
 // 1. Build the client exactly like a release would.
@@ -91,7 +89,8 @@ const packInfo = Array.isArray(packJson) ? packJson.at(-1) : packJson
 const tarball = path.join(packDir, packInfo.filename)
 const bytes = fs.readFileSync(tarball)
 const sha256 = crypto.createHash('sha256').update(bytes).digest('hex')
-const listing = run('tar', ['-tzf', tarball]).split('\n').filter(Boolean)
+// bsdtar on Windows emits CRLF; keep the listing platform-neutral.
+const listing = run('tar', ['-tzf', tarball]).split(/\r?\n/).filter(Boolean)
 fs.writeFileSync(path.join(outDir, 'tarball.txt'), listing.join('\n'))
 
 const forbiddenHits = []

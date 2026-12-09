@@ -4,8 +4,7 @@
  * Two floating panels live beside the Live2D stage:
  *  - MemoryPanel    — emotional memory: mood, three layers, cursor, settings.
  *  - CompanionPanel — P2 companion: scene, speaking budget, queue, mute,
- *    screen/browser toggles, currently playing music. It replaces the retired
- *    ScreenPanel (the OCR/SRT screen runtime is no longer instantiated).
+ *    screen/browser toggles, currently playing music.
  *
  * They read/write only the Host routes; no node imports, no model files.
  *
@@ -41,10 +40,6 @@ const BTN = {
   color: '#dcecff', cursor: 'pointer', font: '11px/1.4 -apple-system, sans-serif',
 }
 const BTN_ON = { ...BTN, background: '#2b5f8a', borderColor: '#7fb6ff88' }
-const INPUT = {
-  width: '100%', boxSizing: 'border-box', padding: '5px 7px', borderRadius: 8,
-  border: '1px solid #ffffff2e', background: '#0d1a2b', color: '#dcecff', font: '11px/1.4 monospace',
-}
 const CHIP = {
   display: 'inline-block', padding: '1px 6px', marginRight: 4, borderRadius: 99,
   background: '#1d3350', color: '#a9c8ee', font: '10px/1.5 monospace',
@@ -329,112 +324,3 @@ export function CompanionPanel({ open, onClose }) {
   React.createElement('div', { style: { ...MUTED, marginTop: 8, fontSize: 10 } },
     '隐私：画面只在本机内存里分析，不落盘；随时可以静音或关掉屏幕/浏览器层。'))
 }
-
-/* ------------------------------------------------------------------ */
-/* screen panel (retired; kept for the old screen-runtime tests)       */
-/* ------------------------------------------------------------------ */
-
-const STATUS_LABEL = {
-  idle: '未开始', requesting: '请求授权', starting: '启动中', live: '正在看',
-  paused: '已暂停', ended: '共享结束', stopped: '已停止', error: '出错',
-}
-
-export function ScreenPanel({ open, onClose, runtime }) {
-  const [snapshot, setSnapshot] = React.useState(() => runtime?.snapshot?.() || null)
-  const [srtText, setSrtText] = React.useState('')
-  const [error, setError] = React.useState('')
-  const [busy, setBusy] = React.useState(false)
-
-  React.useEffect(() => {
-    if (!open || !runtime) return undefined
-    setSnapshot(runtime.snapshot())
-    return runtime.subscribe(setSnapshot)
-  }, [open, runtime])
-
-  if (!open) return null
-  const snap = snapshot || {}
-  const capture = snap.capture || {}
-  const director = snap.director || {}
-  const mode = snap.mode || capture.status || 'idle'
-  const ocr = snap.ocr || {}
-  const subtitle = snap.subtitle || null
-  const matched = snap.matched || null
-  const lastAction = snap.actions?.at(-1) || null
-
-  const run = async (fn) => {
-    setBusy(true)
-    setError('')
-    try { await fn() } catch (reason) { setError(String(reason?.message || reason)) } finally { setBusy(false) }
-  }
-
-  return React.createElement('section', {
-    'data-testid': 'live2d-screen-panel',
-    'data-mode': mode,
-    'data-spoiler-blocked': String(snap.spoilerBlocked || 0),
-    'data-ocr-attempts': String(ocr.attempts || 0),
-    style: PANEL_STYLE,
-  },
-  React.createElement(CloseButton, { onClose }),
-  React.createElement('h3', { style: H }, '🎬 陪你看屏幕'),
-  React.createElement('div', { style: ROW },
-    React.createElement('span', { style: MUTED }, '状态'),
-    React.createElement('span', null, STATUS_LABEL[mode] || mode)),
-  React.createElement('div', { style: ROW },
-    React.createElement('span', { style: MUTED }, '采集'),
-    React.createElement('span', null, `帧 ${capture.frames || 0} · 变化 ${Number(capture.avgChange || 0).toFixed(2)}`)),
-  React.createElement('div', { style: ROW },
-    React.createElement('span', { style: MUTED }, 'OCR'),
-    React.createElement('span', null, `尝试 ${ocr.attempts || 0} · 失败 ${ocr.failures || 0}`)),
-  React.createElement('div', { style: ROW },
-    React.createElement('span', { style: MUTED }, '字幕'),
-    React.createElement('span', { style: { textAlign: 'right', maxWidth: 210, wordBreak: 'break-word' } }, subtitle?.text || '—')),
-  React.createElement('div', { style: ROW },
-    React.createElement('span', { style: MUTED }, '对齐'),
-    React.createElement('span', null, matched ? `${fmtMs(snap.movieNowMs)} (${matched.score})` : '—')),
-  React.createElement('div', { style: ROW },
-    React.createElement('span', { style: MUTED }, '剧透闸门'),
-    React.createElement('span', null, `已拦截 ${snap.spoilerBlocked || 0} 次 · 未来台词不可见`)),
-  React.createElement('div', { style: ROW },
-    React.createElement('span', { style: MUTED }, '陪伴节奏'),
-    React.createElement('span', null, `${director.state || '—'} · ${Number(director.linesPerMinute || 0).toFixed(2)} 条/分 · 本小时 ${director.linesThisHour || 0} 条`)),
-  director.muteReason ? React.createElement('div', { style: { ...ROW, color: '#ffd27f' } },
-    React.createElement('span', null, '禁言中'),
-    React.createElement('span', null, director.muteReason)) : null,
-  lastAction ? React.createElement('div', { style: { marginTop: 6, padding: '6px 8px', borderRadius: 8, background: '#16283f' } },
-    React.createElement('div', { style: { ...MUTED, fontSize: 10 } }, `刚刚（${lastAction.state || lastAction.kind}）`),
-    React.createElement('div', null, lastAction.text || '')) : null,
-  React.createElement('div', { style: { marginTop: 10 } },
-    React.createElement('textarea', {
-      value: srtText,
-      onChange: event => setSrtText(event.target.value),
-      placeholder: '可选：粘贴 SRT 字幕，按字幕指纹对齐播放进度（防剧透）',
-      rows: 4,
-      style: { ...INPUT, resize: 'vertical' },
-    })),
-  React.createElement('div', { style: { display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' } },
-    React.createElement('button', {
-      type: 'button', disabled: busy || mode === 'live',
-      onClick: () => run(async () => {
-        runtime.setSrt(srtText)
-        await runtime.start({ srtText })
-      }),
-      style: BTN_ON,
-    }, '开始看屏幕'),
-    React.createElement('button', {
-      type: 'button', disabled: busy || mode !== 'live',
-      onClick: () => run(() => runtime.pause()), style: BTN,
-    }, '暂停'),
-    React.createElement('button', {
-      type: 'button', disabled: busy || mode !== 'paused',
-      onClick: () => run(() => runtime.resume()), style: BTN,
-    }, '继续'),
-    React.createElement('button', {
-      type: 'button', disabled: busy || mode === 'idle' || mode === 'stopped',
-      onClick: () => run(() => runtime.stop()), style: BTN,
-    }, '停止')),
-  error ? React.createElement('div', { role: 'alert', style: { color: '#ffb4ad', marginTop: 8 } }, error) : null,
-  React.createElement('div', { style: { ...MUTED, marginTop: 8, fontSize: 10 } },
-    '隐私：画面只在内存里做帧差与单帧 OCR，不落盘；随时一键暂停/停止。'))
-}
-
-export default { MemoryPanel, CompanionPanel, ScreenPanel }

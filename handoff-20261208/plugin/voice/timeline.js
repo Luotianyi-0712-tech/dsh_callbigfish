@@ -34,22 +34,6 @@ export function splitClauses(text) {
   return out.map(part => part.trim()).filter(part => part.length > 0)
 }
 
-/** Coarse sentence split (strong punctuation only), for display grouping. */
-export function splitSentences(text) {
-  const source = typeof text === 'string' ? text : ''
-  const out = []
-  let current = ''
-  for (const char of source) {
-    current += char
-    if (CLAUSE_END.test(char) || SOFT_BREAK.test(char)) {
-      out.push(current)
-      current = ''
-    }
-  }
-  if (current) out.push(current)
-  return out.map(part => part.trim()).filter(part => part.length > 0)
-}
-
 function percentile(values, q) {
   if (values.length === 0) return 0
   const sorted = [...values].sort((a, b) => a - b)
