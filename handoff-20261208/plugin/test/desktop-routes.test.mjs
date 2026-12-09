@@ -822,6 +822,49 @@ test('bind token is generated once, persisted 0600 and reused', () => {
   }
 })
 
+test('H19: the default state dir follows DSH_STATE_DIR / DSH_HOME', () => {
+  const saved = { DSH_STATE_DIR: process.env.DSH_STATE_DIR, DSH_HOME: process.env.DSH_HOME }
+  const restore = () => {
+    for (const key of Object.keys(saved)) {
+      if (saved[key] === undefined) delete process.env[key]
+      else process.env[key] = saved[key]
+    }
+  }
+  try {
+    delete process.env.DSH_STATE_DIR
+    delete process.env.DSH_HOME
+    assert.equal(
+      desktopSettings({ desktop: { enabled: true, profile: 'web' } }).stateDir,
+      path.join(os.homedir(), '.dsh', 'state', 'live2d-fatfish', 'web'),
+    )
+    const dshHome = mkdtempSync(path.join(os.tmpdir(), 'fatfish-dsh-home-'))
+    const stateRoot = mkdtempSync(path.join(os.tmpdir(), 'fatfish-dsh-state-'))
+    try {
+      process.env.DSH_HOME = dshHome
+      assert.equal(
+        desktopSettings({ desktop: { enabled: true, profile: 'web' } }).stateDir,
+        path.join(path.resolve(dshHome), 'state', 'live2d-fatfish', 'web'),
+      )
+      process.env.DSH_STATE_DIR = stateRoot
+      assert.equal(
+        desktopSettings({ desktop: { enabled: true, profile: 'web' } }).stateDir,
+        path.join(path.resolve(stateRoot), 'live2d-fatfish', 'web'),
+      )
+      // An explicit desktop.stateDir always wins over the DSH env.
+      assert.equal(
+        desktopSettings({ desktop: { enabled: true, profile: 'web', stateDir: stateRoot } }).stateDir,
+        stateRoot,
+      )
+    } finally {
+      rmSync(dshHome, { recursive: true, force: true })
+      rmSync(stateRoot, { recursive: true, force: true })
+      restore()
+    }
+  } finally {
+    restore()
+  }
+})
+
 test('frameToSse normalises flat and enveloped bus frames', () => {
   const flat = frameToSse({ type: 'cue', emotion: 'happy', seq: 3, epoch: 'e', at: 10 })
   assert.equal(flat.type, 'cue')

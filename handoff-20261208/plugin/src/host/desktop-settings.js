@@ -48,6 +48,23 @@ function normalizeRenderDpr(value) {
   return Math.min(4, Math.max(1, n))
 }
 
+/**
+ * H19: DSH's state root is configurable. Prefer `DSH_STATE_DIR` (already the
+ * state root), then `DSH_HOME/state`, then `~/.dsh/state`; the plugin keeps its
+ * own `live2d-fatfish/<profile>` subdirectory in every case.
+ */
+function defaultStateDir(profile) {
+  const explicit = typeof process.env.DSH_STATE_DIR === 'string' && process.env.DSH_STATE_DIR.trim()
+    ? process.env.DSH_STATE_DIR.trim()
+    : ''
+  if (explicit) return path.join(path.resolve(explicit), 'live2d-fatfish', profile)
+  const dshHome = typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.trim()
+    ? process.env.DSH_HOME.trim()
+    : ''
+  if (dshHome) return path.join(path.resolve(dshHome), 'state', 'live2d-fatfish', profile)
+  return path.join(os.homedir(), '.dsh', 'state', 'live2d-fatfish', profile)
+}
+
 /** Normalise `config.desktop` (+ the model fields it reuses) once per boot. */
 export function desktopSettings(config = {}) {
   const desktop = config && typeof config.desktop === 'object' && !Array.isArray(config.desktop)
@@ -56,8 +73,7 @@ export function desktopSettings(config = {}) {
   const configured = Boolean(desktop)
   const desktopValue = desktop || {}
   const profile = desktopString(desktopValue.profile) || desktopString(process.env.DSH_PROFILE) || 'web'
-  const stateDir = desktopString(desktopValue.stateDir)
-    || path.join(os.homedir(), '.dsh', 'state', 'live2d-fatfish', profile)
+  const stateDir = desktopString(desktopValue.stateDir) || defaultStateDir(profile)
   return {
     // Same rule as `index.js` desktopOptions(): a `desktop` block opts in, and
     // only an explicit `enabled: false` turns the surface (and rollback) off.
