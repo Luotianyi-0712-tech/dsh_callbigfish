@@ -1,10 +1,17 @@
 /**
  * N5 · Host-side OCR adapter (Node only).
  *
- * tesseract.js lives in `lab/node_modules` (7.0.0) and is imported lazily, so
- * a Host without the dependency still boots and simply reports
- * `{ ok: false, reason: 'ocr-unavailable' }`. Nothing here throws on missing
- * dependency, missing language data, corrupt images, or timeouts.
+ * tesseract.js is an **optional** dependency (`optionalDependencies`) and is
+ * imported lazily, so a Host where it did not install still boots and simply
+ * reports `{ ok: false, reason: 'ocr-unavailable…' }`. Nothing here throws on a
+ * missing dependency, missing language data, corrupt images, or timeouts.
+ *
+ * The engine is only ever resolved as the bare package specifier. Earlier
+ * revisions also hunted for a `node_modules` under the process CWD and under a
+ * hard-coded author-machine path; both were removed (H15) because an npm
+ * install never has either, so OCR could only ever work on the author's
+ * checkout. Anything custom belongs in the user's own `node_modules`
+ * (e.g. `npm link tesseract.js`).
  *
  * Browser convention (mounted by the Lead in routes.js):
  *   POST /api/live2d-fatfish?op=screen-ocr
@@ -17,20 +24,15 @@
  * The Host mounts this through `handleScreenOcrRequest` in `routes.js`.
  */
 
-import { createRequire } from 'node:module'
-import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 import os from 'node:os'
 
-export const DEFAULT_LANG = 'chi_sim+eng'
+import { DEFAULT_LANGUAGE, ocrLangs, resolveLanguage } from '../shared/language.js'
+
+/** Chinese-first default; createScreenOcr picks per companion language. */
+export const DEFAULT_LANG = ocrLangs(DEFAULT_LANGUAGE)
 export const DEFAULT_CACHE_PATH = path.join(os.tmpdir(), 'n5-tessdata')
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024
-
-const DEFAULT_ROOTS = [
-  process.env.N5_TESSERACT_ROOTS || '',
-  path.resolve(process.cwd(), 'lab/node_modules'),
-  '/home/luo/dsh/projects/live2d-fatfish/lab/node_modules',
-]
 
 function pickTesseract(mod) {
   const lib = mod && mod.createWorker ? mod : mod?.default
@@ -39,29 +41,22 @@ function pickTesseract(mod) {
 }
 
 /**
- * Load tesseract.js from a normal install or from the lab dependency tree.
- * Every candidate is tried; the error lists what was attempted.
+ * Load the engine from the ordinary install location only.
+ * A missing optional dependency is a documented state, not a crash: the error
+ * carries `code='ocr-unavailable'` and says what to install.
  */
-export async function loadTesseract(options = {}) {
-  const roots = (options.roots || DEFAULT_ROOTS).filter(Boolean)
-  const attempts = []
+export async function loadTesseract() {
   try {
     return pickTesseract(await import('tesseract.js'))
   } catch (error) {
-    attempts.push(`module:tesseract.js (${error?.code || error?.message || error})`)
+    const reason = error?.code || error?.message || String(error)
+    const missing = new Error(
+      `ocr-unavailable: the optional dependency tesseract.js is not installed (npm i tesseract.js) [${reason}]`,
+    )
+    missing.code = 'ocr-unavailable'
+    missing.cause = error
+    throw missing
   }
-  for (const root of roots) {
-    try {
-      const requireFromRoot = createRequire(path.join(path.resolve(root), '__n5_require__.cjs'))
-      const resolved = requireFromRoot.resolve('tesseract.js')
-      return pickTesseract(await import(pathToFileURL(resolved).href))
-    } catch (error) {
-      attempts.push(`${root} (${error?.code || error?.message || error})`)
-    }
-  }
-  const error = new Error(`tesseract.js not found; tried ${attempts.join('; ')}`)
-  error.code = 'ocr-unavailable'
-  throw error
 }
 
 /**
@@ -142,14 +137,15 @@ function withTimeout(promise, timeoutMs, label) {
  * Create a reusable OCR engine. Worker creation is lazy and cached; a failed
  * or timed-out worker is terminated so the next call gets a clean one.
  *
- * @param {{lang?:string|string[],oem?:number,cachePath?:string,roots?:string[],logger?:Function,timeoutMs?:number}} [options]
+ * @param {{lang?:string|string[],language?:string,oem?:number,cachePath?:string,logger?:Function,timeoutMs?:number}} [options]
  */
 export function createScreenOcr(options = {}) {
-  const lang = options.lang || DEFAULT_LANG
+  // Explicit `lang` wins; otherwise the packs follow the companion language
+  // (H29): a Chinese host reads `chi_sim+eng`, an English one just `eng`.
+  const lang = options.lang || ocrLangs(resolveLanguage({ configured: options.language }))
   const langs = Array.isArray(lang) ? lang.filter(Boolean) : String(lang).split('+').filter(Boolean)
   const oem = Number.isFinite(options.oem) ? options.oem : 1
   const cachePath = options.cachePath || process.env.N5_TESSDATA_CACHE || DEFAULT_CACHE_PATH
-  const roots = options.roots || DEFAULT_ROOTS
   const logger = typeof options.logger === 'function' ? options.logger : undefined
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 120000
   let worker = null
@@ -163,7 +159,7 @@ export function createScreenOcr(options = {}) {
     if (worker) return worker
     if (!workerPromise) {
       workerPromise = (async () => {
-        const lib = await loadTesseract({ roots })
+        const lib = await loadTesseract()
         const created = await lib.createWorker(langs.length === 1 ? langs[0] : langs, oem, {
           cachePath,
           ...(logger ? { logger } : {}),

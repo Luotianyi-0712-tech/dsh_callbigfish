@@ -45,7 +45,10 @@
   "dependencies": {
     "zod": "^4.6.7"
   },
-  "description": "澶ц偉楸?Live2D companion stage for DSH: v3 motion engine, call-first companion 2.0 (video-icon call, glitch reveal, settings page)",
+  "optionalDependencies": {
+    "tesseract.js": "^7.0.0"
+  },
+  "description": "大肥鱼 Live2D companion stage for DSH: v3 motion engine, call-first companion 2.0 (video-icon call, glitch reveal, settings page)",
   "files": [
     "*.js",
     "memory/",

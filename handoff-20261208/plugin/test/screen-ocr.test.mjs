@@ -12,9 +12,11 @@
 import assert from 'node:assert/strict'
 
 import {
+  DEFAULT_LANG,
   decodeImagePayload,
   createScreenOcr,
   handleScreenOcrRequest,
+  loadTesseract,
   sniffImage,
 } from '../screen/ocr.js'
 
@@ -27,7 +29,7 @@ const ok = () => { checks += 1 }
 /* ---------------------------------------------------------------- */
 
 {
-  const missing = createScreenOcr({ roots: ['/nonexistent/n5-tesseract-root'] })
+  const missing = createScreenOcr()
   const bad = await missing.recognize(Buffer.from('not-an-image'))
   assert.equal(bad.ok, false)
   assert.equal(bad.reason, 'bad-image', 'garbage never reaches tesseract')
@@ -41,7 +43,29 @@ const ok = () => { checks += 1 }
   assert.equal(sniffImage(png), 'image/png')
   const noEngine = await missing.recognize(png)
   assert.equal(noEngine.ok, false)
-  assert.match(noEngine.reason, /tesseract\.js not found/, 'valid image reaches engine resolution')
+  assert.match(noEngine.reason, /ocr-unavailable/, 'valid image reaches engine resolution')
+  assert.match(noEngine.reason, /optional dependency tesseract\.js is not installed/, 'the message says what to install')
+  // H15: the engine is only looked up as a normal package. No CWD guess, no
+  // author-machine path, no "tried <list of roots>" wall of text.
+  assert.doesNotMatch(noEngine.reason, /lab[/\\]node_modules|N5_TESSERACT_ROOTS|home[/\\]luo/)
+
+  const loadError = await loadTesseract().then(() => null, (error) => error)
+  assert.ok(loadError, 'loadTesseract rejects when the optional dependency is missing')
+  assert.equal(loadError.code, 'ocr-unavailable')
+  assert.match(loadError.message, /npm i tesseract\.js/, 'the fix is spelled out')
+}
+ok()
+
+/* ---------------------------------------------------------------- */
+/* 1b. companion language decides the language packs (H29)          */
+/* ---------------------------------------------------------------- */
+
+{
+  assert.equal(DEFAULT_LANG, 'chi_sim+eng', 'the documented fallback is Chinese + English')
+  assert.equal(createScreenOcr({ language: 'zh' }).lang, 'chi_sim+eng')
+  assert.equal(createScreenOcr({ language: 'en' }).lang, 'eng', 'an English host does not need chi_sim')
+  assert.equal(createScreenOcr({ language: 'en', lang: 'chi_sim' }).lang, 'chi_sim', 'an explicit lang always wins')
+  assert.equal(createScreenOcr({ lang: ['chi_sim', 'eng'] }).lang.join('+'), 'chi_sim+eng')
 }
 ok()
 

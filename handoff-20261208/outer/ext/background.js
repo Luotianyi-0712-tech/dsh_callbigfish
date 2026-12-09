@@ -33,11 +33,13 @@
 
 import {
   DEFAULT_SETTINGS,
+  LAST_GOOD_ORIGIN_KEY,
   REPORT_INTERVAL_MS,
   UNAUTHORIZED_HINT,
   backoffDelay,
   buildPayload,
   canReport,
+  endpointCandidates,
   endpointOrigin,
   fetchFailureReason,
   isEndpointAllowed,
@@ -57,6 +59,8 @@ const REQUEST_TIMEOUT_MS = 5000
 const MAX_TAB_ENTRIES = 200
 
 let settings = { ...DEFAULT_SETTINGS }
+/** 上一次上报成功的 origin（[LAST_GOOD_ORIGIN_KEY]），避开重复写盘。 */
+let lastGoodOrigin = ''
 let lastOkAt = 0
 let lastFailAt = 0
 let lastError = ''
@@ -70,10 +74,27 @@ const lastSentAt = new Map()
 
 const ready = init()
 
+/**
+ * storage → 可信设置。
+ *
+ * 地址优先级：用户保存过的 endpoint > 上一次上报成功的 origin > 便利清单。
+ * 便利清单只是候选：换了端口/机器后，只要成功过一次，下次 storage 里没有
+ * endpoint 时就能零配置找回它（H16）。
+ */
+function settingsFromStorage(stored) {
+  const raw = stored && typeof stored === 'object' ? stored : {}
+  lastGoodOrigin = endpointOrigin(raw[LAST_GOOD_ORIGIN_KEY])
+  const [candidate] = endpointCandidates({
+    endpoint: typeof raw.endpoint === 'string' ? raw.endpoint : '',
+    lastGoodOrigin,
+  })
+  return normalizeSettings({ ...raw, endpoint: candidate })
+}
+
 async function init() {
   try {
-    const stored = await chrome.storage.local.get([...SETTING_KEYS, STATUS_KEY])
-    settings = normalizeSettings(stored)
+    const stored = await chrome.storage.local.get([...SETTING_KEYS, STATUS_KEY, LAST_GOOD_ORIGIN_KEY])
+    settings = settingsFromStorage(stored)
     applyStatus(stored[STATUS_KEY])
   } catch {
     // 首次启动 storage 读失败：保留默认值，消息链路自己会静默重试
@@ -99,6 +120,21 @@ function persistStatus(now, urgent) {
   }
 }
 
+/**
+ * 记住最近一次上报成功的 origin，供「storage 里没有 endpoint」时优先采用。
+ * 写盘失败不算上报失败：它只是一条便利信息。
+ */
+function rememberOrigin() {
+  const origin = endpointOrigin(settings.endpoint)
+  if (!origin || origin === lastGoodOrigin) return
+  lastGoodOrigin = origin
+  try {
+    Promise.resolve(chrome.storage.local.set({ [LAST_GOOD_ORIGIN_KEY]: origin })).catch(() => {})
+  } catch {
+    // storage 不可用不影响上报
+  }
+}
+
 function markSuccess(now) {
   const recovered = failures > 0
   lastOkAt = now
@@ -106,6 +142,7 @@ function markSuccess(now) {
   nextAttemptAt = 0
   lastError = ''
   persistStatus(now, recovered)
+  rememberOrigin()
 }
 
 function markFailure(now, reason) {
@@ -286,8 +323,8 @@ function statusReply() {
 
 async function reloadSettings() {
   try {
-    const stored = await chrome.storage.local.get(SETTING_KEYS)
-    settings = normalizeSettings(stored)
+    const stored = await chrome.storage.local.get([...SETTING_KEYS, LAST_GOOD_ORIGIN_KEY])
+    settings = settingsFromStorage(stored)
     // 配置变了就立刻允许重试：改了 token/地址不该继续吃旧的 30s 退避
     resetBackoff()
   } catch {

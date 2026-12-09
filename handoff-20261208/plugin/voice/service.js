@@ -15,8 +15,10 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { defaultVoices, normalizeLanguage, resolveLanguage, textLocale } from '../shared/language.js'
 import { parseWav, readSamples, wavFormatSummary } from './wav.js'
 import { alignSentences } from './timeline.js'
 
@@ -97,6 +99,17 @@ function escapeXml(text) {
     .replace(/'/g, '&apos;')
 }
 
+/**
+ * One SSML document, with `xml:lang` and `voice` from the same language.
+ *
+ * `xml:lang='zh-CN'` used to be a literal here, so English sentences were
+ * segmented and stressed with Chinese rules. Kept as a pure export so the
+ * frame can be asserted without a websocket.
+ */
+export function buildSsml({ text, voice, lang }) {
+  return `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${textLocale(lang)}'><voice name='${escapeXml(voice)}'><prosody rate='+0%'>${escapeXml(text)}</prosody></voice></speak>`
+}
+
 function sha256(buffer) {
   return createHash('sha256').update(buffer).digest('hex')
 }
@@ -117,10 +130,18 @@ export function createVoiceService(config = {}) {
   const exec = config.exec || execFileAsync
   const logger = config.logger || null
   const generatedDir = path.resolve(config.generatedDir || (dir ? path.join(dir, 'generated') : path.join(process.cwd(), 'voice-generated')))
-  const sapiWorkDir = config.sapiWorkDir || env.VOICE_SAPI_DIR || 'D:/deng/voice'
-  const sapiHost = config.sapiHost || env.VOICE_SAPI_HOST || 'gpu-win'
-  const sapiVoice = config.sapiVoice || env.VOICE_SAPI_VOICE || 'Microsoft Huihui Desktop'
-  const defaultVoice = config.defaultVoice || 'zh-CN-XiaoxiaoNeural'
+  // Companion language (H29): explicit config, then LANG/LC_ALL, then Intl.
+  const language = resolveLanguage({ configured: config.language, env })
+  // The SAPI worker is an *optional* remote box. Its working directory must be
+  // a path that exists on that box for free, and there is no default host:
+  // an unconfigured `sapi` provider fails fast instead of spending 10 s per
+  // sentence on `ssh` against a machine that was only on the author's LAN
+  // (H11/H12).
+  const sapiWorkDir = config.sapiWorkDir || env.VOICE_SAPI_DIR || path.join(os.tmpdir(), 'fatfish-voice')
+  const sapiHost = config.sapiHost || env.VOICE_SAPI_HOST || null
+  const voices = defaultVoices(language)
+  const sapiVoice = config.sapiVoice || env.VOICE_SAPI_VOICE || voices.sapi
+  const edgeVoice = config.edgeVoice || env.VOICE_EDGE_VOICE || voices.edge
 
   let manifestCache = null
   let manifestStamp = 0
@@ -184,16 +205,26 @@ export function createVoiceService(config = {}) {
    * pull the WAV back as base64. One SSH round trip to write the script, one to
    * run it, one to read the audio — no scp dependency in the Host process.
    */
-  async function sapiProvider({ id, text, voice }) {
+  async function sapiProvider({ id, text, voice, lang }) {
     // Synthesis needs text; an id-only lookup belongs to the asset provider.
     if (!text || !text.trim()) return { ok: false, code: 'not_applicable', message: 'sapi needs text' }
+    // No host configured means "there is no SAPI worker", not "try some LAN
+    // machine for 10 s". Fail fast so the chain reaches the shipped clips.
+    if (!sapiHost) {
+      return {
+        ok: false,
+        code: 'provider_unavailable',
+        message: 'sapi host not configured (voice.sapiHost / VOICE_SAPI_HOST)',
+      }
+    }
     const clipId = id || `gen-${sha256(text).slice(0, 10)}`
-    const voiceName = voice || sapiVoice
-    const remoteFile = `${sapiWorkDir.replace(/\/$/, '')}/${clipId}.wav`
+    const voiceName = voice || (normalizeLanguage(lang) ? defaultVoices(lang).sapi : sapiVoice)
+    const workDir = String(sapiWorkDir).replace(/[\\/]+$/, '')
+    const remoteFile = `${workDir}/${clipId}.wav`
     const ps = [
       "$ErrorActionPreference = 'Stop'",
       'Add-Type -AssemblyName System.Speech',
-      `$out = '${sapiWorkDir.replace(/'/g, "''")}'`,
+      `$out = '${workDir.replace(/'/g, "''")}'`,
       'New-Item -ItemType Directory -Force -Path $out | Out-Null',
       `$voice = '${String(voiceName).replace(/'/g, "''")}'`,
       '$fmt = [System.Speech.AudioFormat.SpeechAudioFormatInfo]::new(24000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)',
@@ -209,12 +240,12 @@ export function createVoiceService(config = {}) {
       'Write-Output "OK"',
     ].join('\r\n')
     const encoded = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(ps, 'utf8')]).toString('base64')
-    const remoteScript = `${sapiWorkDir.replace(/\/$/, '')}/${clipId}.ps1`
+    const remoteScript = `${workDir}/${clipId}.ps1`
     const ssh = async (psCommand, timeout = 90000) => {
       const result = await exec('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', sapiHost, `powershell -NoProfile -Command "${psCommand}"`], { timeout })
       return String(result && result.stdout ? result.stdout : '')
     }
-    const writeCommand = `[IO.Directory]::CreateDirectory('${sapiWorkDir}') | Out-Null; [IO.File]::WriteAllBytes('${remoteScript}', [Convert]::FromBase64String('${encoded}'))`
+    const writeCommand = `[IO.Directory]::CreateDirectory('${workDir}') | Out-Null; [IO.File]::WriteAllBytes('${remoteScript}', [Convert]::FromBase64String('${encoded}'))`
     await ssh(writeCommand)
     await ssh(`& '${remoteScript}'`, 120000)
     const b64 = (await ssh(`[Convert]::ToBase64String([IO.File]::ReadAllBytes('${remoteFile}'))`)).trim()
@@ -248,13 +279,17 @@ export function createVoiceService(config = {}) {
    * endpoint is not an official API; when it is unavailable (WSS filtered,
    * quota) the chain falls back to `asset`.
    */
-  async function edgeProvider({ id, text }) {
+  async function edgeProvider({ id, text, lang }) {
     const token = env.EDGE_TTS_TOKEN
     if (!token) return { ok: false, code: 'provider_unavailable', message: 'EDGE_TTS_TOKEN is not set' }
     if (typeof WebSocket !== 'function') return { ok: false, code: 'provider_unavailable', message: 'global WebSocket is unavailable' }
     if (!text || !text.trim()) return { ok: false, code: 'not_applicable', message: 'edge needs text' }
     const clipId = id || `gen-${sha256(text).slice(0, 10)}`
-    const voice = config.edgeVoice || defaultVoice
+    // Voice and `xml:lang` come from the same language: a request-level `lang`
+    // overrides the host's, otherwise the configured/default voice is used.
+    const requestLang = normalizeLanguage(lang)
+    const voice = config.edgeVoice || env.VOICE_EDGE_VOICE || (requestLang ? defaultVoices(requestLang).edge : edgeVoice)
+    const langTag = requestLang || language
     const url = `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${token}`
     const audio = await new Promise((resolve, reject) => {
       const chunks = []
@@ -273,7 +308,7 @@ export function createVoiceService(config = {}) {
       socket.onopen = () => {
         const ts = new Date().toISOString()
         socket.send(`X-Timestamp:${ts}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n`)
-        const ssml = `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-CN'><voice name='${escapeXml(voice)}'><prosody rate='+0%'>${escapeXml(text)}</prosody></voice></speak>`
+        const ssml = buildSsml({ text, voice, lang: langTag })
         socket.send(`X-RequestId:${createHash('sha256').update(clipId).digest('hex').slice(0, 32)}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${ts}Z\r\nPath:ssml\r\n\r\n${ssml}`)
       }
       socket.onmessage = event => {
@@ -318,13 +353,13 @@ export function createVoiceService(config = {}) {
 
   const providers = { asset: assetProvider, sapi: sapiProvider, edge: edgeProvider }
 
-  async function resolve({ id, text, provider, voice } = {}) {
+  async function resolve({ id, text, provider, voice, lang } = {}) {
     const order = providerOrder(provider || primary)
     const errors = []
     for (const name of order) {
       const started = Date.now()
       try {
-        const result = await providers[name]({ id, text, voice })
+        const result = await providers[name]({ id, text, voice, lang })
         if (result.ok) {
           return {
             ok: true,
@@ -352,9 +387,9 @@ export function createVoiceService(config = {}) {
     return { ok: false, code: last ? last.code : 'not_found', errors, provider: order[order.length - 1] }
   }
 
-  async function synthesize({ text, id, provider, voice } = {}) {
+  async function synthesize({ text, id, provider, voice, lang } = {}) {
     if (!text || !String(text).trim()) return { ok: false, code: 'bad_request', message: 'text required' }
-    return resolve({ id, text, provider: provider || primary, voice })
+    return resolve({ id, text, provider: provider || primary, voice, lang })
   }
 
   async function read({ id, name } = {}) {
@@ -387,10 +422,13 @@ export function createVoiceService(config = {}) {
       ok: Boolean(manifest),
       dir,
       provider: primary,
+      language,
       providers: {
         asset: { available: Boolean(manifest && clips.length), clips: clips.length },
-        sapi: { available: true, host: sapiHost, voice: sapiVoice, requires: 'ssh + PowerShell System.Speech' },
-        edge: { available: Boolean(env.EDGE_TTS_TOKEN), voice: config.edgeVoice || defaultVoice, tokenEnv: 'EDGE_TTS_TOKEN' },
+        // No host configured means the provider cannot run at all: report that
+        // instead of claiming `available: true` (H12).
+        sapi: { available: Boolean(sapiHost), host: sapiHost, voice: sapiVoice, workDir: sapiWorkDir, requires: 'ssh + PowerShell System.Speech' },
+        edge: { available: Boolean(env.EDGE_TTS_TOKEN), voice: edgeVoice, tokenEnv: 'EDGE_TTS_TOKEN' },
       },
       manifest: manifest
         ? { runId: manifest.runId || null, generatedAt: manifest.generatedAt || null, clipCount: clips.length, format: manifest.format || null }

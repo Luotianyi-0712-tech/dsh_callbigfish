@@ -29,7 +29,7 @@ export const REPORT_INTERVAL_MS = 1000
 export const BACKOFF_BASE_MS = 1000
 export const BACKOFF_CAP_MS = 30000
 /**
- * 本机回环地址里「常见端口」的免授权便利清单。
+ * 本机回环地址里「常见端口」的免授权便利清单 —— 端口只写一份。
  *
  * 它**不是白名单**：manifest.host_permissions 的 `http://127.0.0.1/*` 与
  * `http://localhost/*` 按主机放行（端口不限），所以本机任意端口实际上都能直连。
@@ -41,18 +41,17 @@ export const BACKOFF_CAP_MS = 30000
  * optional_host_permissions + popup 保存时的运行时授权；发布版不硬编码任何人的
  * 机器名或域名。
  */
-export const DEFAULT_ORIGINS = Object.freeze([
-  'http://127.0.0.1:8080',
-  'http://localhost:8080',
-  'http://127.0.0.1:3080',
-  'http://localhost:3080',
-  'http://127.0.0.1:3082',
-  'http://localhost:3082',
-  'http://127.0.0.1:3000',
-  'http://localhost:3000',
-  'http://127.0.0.1:5173',
-  'http://localhost:5173',
-])
+export const PROBE_PORTS = Object.freeze([8080, 3080, 3082, 3000, 5173])
+export const DEFAULT_ORIGINS = Object.freeze(
+  PROBE_PORTS.flatMap((port) => [`http://127.0.0.1:${port}`, `http://localhost:${port}`]),
+)
+/**
+ * 「上一次上报成功过的 origin」在 chrome.storage.local 里的键。
+ *
+ * 便利清单只是**候选**：用户换端口（或换机器）后，清单里没有的端口只要成功过一次，
+ * 下次 storage 里没有 endpoint 时就用它，不必再手填。
+ */
+export const LAST_GOOD_ORIGIN_KEY = 'lastGoodOrigin'
 /** 可选 origin 未授权时的统一失败文案（popup 与 background 共用）。 */
 export const UNAUTHORIZED_HINT = '未授权：请在扩展弹窗点「保存」完成一次授权'
 /** Chrome 拒绝 IPv6 match pattern 时的兜底文案。 */
@@ -268,6 +267,28 @@ export function isEndpointAllowed(raw) {
     origin,
     reason: `地址 ${origin} 需要授权（保存时会弹出授权提示）`,
   }
+}
+
+/**
+ * 候选接口地址，按优先级排列（同一 origin 只出现一次）：
+ *   1. 用户显式保存过的 endpoint（合法才收）；
+ *   2. 上一次上报成功的 origin（[LAST_GOOD_ORIGIN_KEY]）；
+ *   3. [DEFAULT_ORIGINS] 便利清单。
+ *
+ * background 在 storage 没有合法 endpoint 时取列表第一项，于是「换端口后成功过一次」
+ * 会永久优先于清单里的默认端口，而清单仍然只是候选（不是白名单：任意 http(s)
+ * 主机都能通过 runtime 授权使用）。
+ */
+export function endpointCandidates({ endpoint = '', lastGoodOrigin = '' } = {}) {
+  const seen = new Set()
+  const out = []
+  for (const candidate of [endpoint, lastGoodOrigin, ...DEFAULT_ORIGINS]) {
+    const normalized = normalizeEndpoint(candidate)
+    if (!normalized.ok || seen.has(normalized.endpoint)) continue
+    seen.add(normalized.endpoint)
+    out.push(normalized.endpoint)
+  }
+  return out
 }
 
 /** 主机是 IPv6 字面量（URL.hostname 会保留方括号，例如 `[::1]`）。 */

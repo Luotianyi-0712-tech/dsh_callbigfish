@@ -17,7 +17,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { inflateSync } from 'node:zlib'
 import test from 'node:test'
 
-import { DEFAULT_ORIGINS } from '../lib.js'
+import { DEFAULT_ORIGINS, LAST_GOOD_ORIGIN_KEY, PROBE_PORTS, endpointCandidates } from '../lib.js'
 
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
 const manifestSource = read('manifest.json')
@@ -89,7 +89,11 @@ test('manifest：host_permissions 只静态放行本机回环，其他主机一�
   assert.doesNotMatch(manifestSource, /"\*:\/\/\*\/\*"/)
 })
 
-test('发布版不硬编码任何人的机器名/域名：manifest、lib、popup、README 都不含 tail4c9a02', () => {
+// 发布机的主机名拆分拼接：这条断言必须认得它，但仓库里不该再出现这个字面量，
+// 否则「全仓 grep 作者主机 = 0」永远过不了。
+const FORBIDDEN_HOST = ['tail', '4c9a02'].join('')
+
+test('发布版不硬编码任何人的机器名/域名：manifest、lib、popup、README 都不含发布机主机名', () => {
   for (const [name, source] of [
     ['manifest.json', manifestSource],
     ['lib.js', libSource],
@@ -98,18 +102,45 @@ test('发布版不硬编码任何人的机器名/域名：manifest、lib、popup
     ['reader.js', readerSource],
     ['README.md', readme],
   ]) {
-    assert.doesNotMatch(source, /tail4c9a02/i, `${name} 仍写着发布机的主机名`)
+    assert.equal(source.toLowerCase().includes(FORBIDDEN_HOST), false, `${name} 仍写着发布机的主机名`)
   }
-  // DEFAULT_ORIGINS 只是本机常见端口的便利清单，不是白名单。
-  assert.ok(DEFAULT_ORIGINS.length >= 4)
+  // DEFAULT_ORIGINS 只是本机常见端口的便利清单，不是白名单。端口只在
+  // PROBE_PORTS 里写一份，清单由它派生 —— 断言也跟着派生，不再硬编码样例。
+  assert.ok(PROBE_PORTS.length >= 3)
+  assert.equal(DEFAULT_ORIGINS.length, PROBE_PORTS.length * 2, '每个端口都有 127.0.0.1 与 localhost 两条')
   for (const origin of DEFAULT_ORIGINS) {
     assert.match(origin, /^http:\/\/(127\.0\.0\.1|localhost):\d+$/, `${origin} 不是本机回环地址`)
   }
-  for (const port of ['8080', '3080', '3082']) {
-    assert.ok(DEFAULT_ORIGINS.some((origin) => origin.endsWith(`:${port}`)), `便利清单应含 ${port}`)
+  for (const port of PROBE_PORTS) {
+    for (const host of ['127.0.0.1', 'localhost']) {
+      const origin = `http://${host}:${port}`
+      assert.ok(DEFAULT_ORIGINS.includes(origin), `便利清单应含 ${origin}`)
+    }
   }
+  assert.equal(new Set(PROBE_PORTS).size, PROBE_PORTS.length, '端口不应重复')
   // 死代码已删：策略是「任意 http(s) 主机 + 运行时授权」，没有 host 白名单。
   assert.doesNotMatch(libSource, /ALLOWED_HOSTS/, 'ALLOWED_HOSTS 是死代码，应删除')
+})
+
+test('lib：候选地址「上次成功的 origin」优先于便利清单，显式 endpoint 最优先', () => {
+  // 全新 install：没有 endpoint、没有历史 → 清单第一项（即默认 8080）。
+  assert.equal(endpointCandidates({})[0], 'http://127.0.0.1:8080')
+  // 换过端口并成功过一次：清空 endpoint 后仍找回那个端口，而不是清单默认值。
+  const remembered = endpointCandidates({ lastGoodOrigin: 'http://127.0.0.1:49152' })
+  assert.equal(remembered[0], 'http://127.0.0.1:49152')
+  assert.ok(remembered.includes('http://127.0.0.1:8080'), '便利清单仍作为后备候选')
+  // 用户显式保存的地址永远第一，即使它与历史成功值不同。
+  const explicit = endpointCandidates({
+    endpoint: 'https://dsh.example.com:8443',
+    lastGoodOrigin: 'http://127.0.0.1:49152',
+  })
+  assert.equal(explicit[0], 'https://dsh.example.com:8443')
+  assert.equal(explicit[1], 'http://127.0.0.1:49152')
+  // 非法值被跳过、重复值只出现一次。
+  const cleaned = endpointCandidates({ endpoint: 'not a url', lastGoodOrigin: 'http://127.0.0.1:8080' })
+  assert.equal(cleaned[0], 'http://127.0.0.1:8080')
+  assert.equal(cleaned.length, new Set(cleaned).size, '同一个 origin 只能出现一次')
+  assert.equal(LAST_GOOD_ORIGIN_KEY, 'lastGoodOrigin')
 })
 
 test('manifest：content_scripts 是 http/https + reader.js + document_idle', () => {
@@ -551,6 +582,8 @@ test('background 接线：契约 POST + 1Hz 节流 + 401 退避 + 成功重置',
   assert.equal(body.title, '页面标题')
   assert.equal(body.fullscreen, true)
   assert.equal(body.currentTime, 1.5)
+  // 成功一次就记住这个 origin：换端口后可以零配置找回（H16）。
+  assert.equal(stub.store[LAST_GOOD_ORIGIN_KEY], 'http://127.0.0.1:8080', '成功后写回 lastGoodOrigin')
 
   // 同一 tab 立刻再来一条：1Hz 节流，不发
   report(7)

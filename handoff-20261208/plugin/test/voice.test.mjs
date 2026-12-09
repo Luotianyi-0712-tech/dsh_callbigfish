@@ -28,7 +28,7 @@ import {
   windowSamples,
 } from '../voice/level.js'
 import { classifyHttpStatus, classifyMediaError, createVoicePlayer } from '../voice/player.js'
-import { classifyStatus, contentTypeFor, createVoiceService, providerOrder } from '../voice/service.js'
+import { buildSsml, classifyStatus, contentTypeFor, createVoiceService, providerOrder } from '../voice/service.js'
 import {
   DEFAULT_VOICE_MODE,
   VOICE_MODES,
@@ -556,9 +556,9 @@ try {
   assert.equal(byId.fallbacks[0].code, 'not_applicable', 'synthesis skipped without text')
 
   // A dead SSH worker falls back to the shipped clip instead of failing.
-  const exec = async () => { throw Object.assign(new Error('ssh: connect to host gpu-win port 22: Connection refused'), { code: 'ECONNREFUSED' }) }
+  const exec = async () => { throw Object.assign(new Error('ssh: connect to host sapi-worker port 22: Connection refused'), { code: 'ECONNREFUSED' }) }
   writeFileSync(path.join(tmpDir, 'line.wav'), bytes)
-  const sapiWorker = createVoiceService({ dir: tmpDir, provider: 'sapi', env: {}, exec })
+  const sapiWorker = createVoiceService({ dir: tmpDir, provider: 'sapi', sapiHost: 'sapi-worker', env: {}, exec })
   const fellBack = await sapiWorker.synthesize({ text: '你好，世界。' })
   assert.equal(fellBack.ok, true)
   assert.equal(fellBack.provider, 'asset')
@@ -591,6 +591,104 @@ try {
   ok('service providers + fallback')
 } finally {
   rmSync(tmpDir, { recursive: true, force: true })
+}
+
+/* ---------------------------------------------------------------- */
+/* 9b. worker defaults + companion language (H11-H14 / H29)          */
+/* ---------------------------------------------------------------- */
+
+{
+  // H11: the worker directory defaults to *this* machine's temp dir. The old
+  // value was an author-only path on the SSH worker's D: drive.
+  const sshCalls = []
+  const exec = async (file, args) => {
+    sshCalls.push({ file, args })
+    throw Object.assign(new Error('ssh: connect to host sapi-worker port 22: Connection refused'), { code: 'ECONNREFUSED' })
+  }
+  const worker = createVoiceService({ provider: 'sapi', sapiHost: 'sapi-worker', exec, env: { LANG: 'zh_CN.UTF-8' } })
+  const attempted = await worker.synthesize({ text: '你好。' })
+  assert.equal(attempted.ok, false, 'nothing to fall back to without a voice dir')
+  assert.equal(attempted.errors[0].provider, 'sapi')
+  assert.equal(sshCalls.length, 1, 'one write attempt is the only round trip before it fails')
+  const command = sshCalls[0].args[sshCalls[0].args.length - 1]
+  assert.ok(command.includes(os.tmpdir()), `worker dir must be the temp dir (got ${command.slice(0, 120)})`)
+  assert.equal(/deng/i.test(command), false, 'no author-machine path in the command')
+  assert.equal((await worker.info()).providers.sapi.workDir, path.join(os.tmpdir(), 'fatfish-voice'))
+
+  // H12: an unconfigured host fails fast and never spawns ssh.
+  let spawns = 0
+  const gated = createVoiceService({
+    provider: 'sapi',
+    exec: async () => { spawns += 1; throw new Error('must not ssh') },
+    env: { LANG: 'zh_CN.UTF-8' },
+  })
+  const noHost = await gated.synthesize({ text: '你好。' })
+  assert.equal(spawns, 0, 'an unconfigured sapi host must not run ssh at all')
+  assert.equal(noHost.errors[0].code, 'provider_unavailable')
+  assert.match(noHost.errors[0].message, /not configured/)
+  assert.equal((await gated.info()).providers.sapi.available, false, 'sapi reports itself unavailable')
+
+  // H13 + H29: default voices follow the companion language, not the author's.
+  const voicesOf = async (config, env) => (await createVoiceService({ ...config, env }).info()).providers
+  const enVoices = await voicesOf({}, { LANG: 'en_US.UTF-8' })
+  assert.equal(enVoices.edge.voice, 'en-US-AriaNeural')
+  assert.equal(enVoices.sapi.voice, 'Microsoft Zira Desktop')
+  const zhVoices = await voicesOf({}, { LANG: 'zh_CN.UTF-8' })
+  assert.equal(zhVoices.edge.voice, 'zh-CN-XiaoxiaoNeural')
+  assert.equal(zhVoices.sapi.voice, 'Microsoft Huihui Desktop')
+  const configured = await voicesOf({ language: 'zh' }, { LANG: 'en_US.UTF-8' })
+  assert.equal(configured.edge.voice, 'zh-CN-XiaoxiaoNeural', 'companion.language beats LANG')
+  const explicitVoices = await voicesOf({ edgeVoice: 'ja-JP-NanamiNeural', sapiVoice: 'Microsoft Haruka Desktop' }, { LANG: 'en_US.UTF-8' })
+  assert.equal(explicitVoices.edge.voice, 'ja-JP-NanamiNeural', 'an explicit voice always wins')
+  assert.equal(explicitVoices.sapi.voice, 'Microsoft Haruka Desktop')
+
+  // H14: xml:lang and the voice name come from the same language.
+  assert.match(buildSsml({ text: 'hello', voice: 'en-US-AriaNeural', lang: 'en' }), /xml:lang='en-US'/)
+  assert.match(buildSsml({ text: '你好', voice: 'zh-CN-XiaoxiaoNeural', lang: 'zh' }), /xml:lang='zh-CN'/)
+  assert.match(buildSsml({ text: 'a & b', voice: 'v', lang: 'en' }), /a &amp; b/, 'text stays escaped')
+
+  const frames = []
+  class FakeSocket {
+    constructor(url) {
+      this.url = url
+      this.binaryType = ''
+      this.sent = []
+      frames.push({ opened: url })
+      setTimeout(() => { if (typeof this.onopen === 'function') this.onopen() }, 0)
+    }
+    send(data) {
+      this.sent.push(data)
+      frames.push({ data })
+      if (data.includes('Path:ssml')) {
+        // Answer the turn immediately: the provider cannot see an empty turn as
+        // audio, and the test must not wait for the 30 s socket timeout.
+        setTimeout(() => { if (typeof this.onmessage === 'function') this.onmessage({ data: 'Path:turn.end' }) }, 0)
+      }
+    }
+    close() {}
+  }
+  const savedWebSocket = globalThis.WebSocket
+  globalThis.WebSocket = FakeSocket
+  try {
+    const edge = createVoiceService({ provider: 'edge', env: { LANG: 'en_US.UTF-8', EDGE_TTS_TOKEN: 'test-token' } })
+    const silent = await edge.synthesize({ text: 'good evening' })
+    assert.equal(silent.ok, false)
+    assert.equal(silent.errors[0].code, 'network', 'an empty turn is a network failure, not audio')
+    const ssmlOf = () => frames.map(frame => frame.data).find(data => typeof data === 'string' && data.includes('Path:ssml'))
+    const englishSsml = ssmlOf()
+    assert.ok(englishSsml, 'a path:ssml frame was sent')
+    assert.match(englishSsml, /xml:lang='en-US'/, 'SSML language follows LANG')
+    assert.match(englishSsml, /name='en-US-AriaNeural'/, 'voice and lang agree')
+
+    frames.length = 0
+    await edge.synthesize({ text: '晚上好', lang: 'zh' })
+    const chineseSsml = ssmlOf()
+    assert.match(chineseSsml, /xml:lang='zh-CN'/, 'a request-level lang overrides the host language')
+    assert.match(chineseSsml, /name='zh-CN-XiaoxiaoNeural'/, 'the request language also picks the voice')
+  } finally {
+    globalThis.WebSocket = savedWebSocket
+  }
+  ok('worker defaults + companion language')
 }
 
 /* ---------------------------------------------------------------- */

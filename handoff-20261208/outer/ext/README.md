@@ -298,7 +298,7 @@ http.createServer((req, res) => {
 ## 打包（key 固定 → zip）
 
 ```bash
-cd /home/luo/dsh/projects/live2d-fatfish/ext
+cd <仓库>/outer/ext        # 本仓库里扩展在 outer/ext
 zip -r /tmp/fatfish-companion-extension.zip \
   manifest.json background.js lib.js reader.js popup.html popup.js README.md icons/
 unzip -l /tmp/fatfish-companion-extension.zip

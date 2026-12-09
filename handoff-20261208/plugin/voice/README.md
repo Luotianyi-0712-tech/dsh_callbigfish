@@ -72,7 +72,7 @@ return new Response(got.bytes, {
 { "text": "主人，该吃饭啦。", "provider": "sapi" }
 ```
 
-`voice.synthesize()` → `{ ok, provider:"sapi"|"asset"|"edge", clip:{ id, durationMs, sentences, … }, file }`。sapi 走 `ssh gpu-win`；失败按 `provider_unavailable/network/rate_limited` 等回退 `asset`（按文本匹配现有 clip）。401/402/429 不会抛 500。
+`voice.synthesize()` → `{ ok, provider:"sapi"|"asset"|"edge", clip:{ id, durationMs, sentences, … }, file }`。sapi 走 `ssh <voice.sapiHost>`（默认**没有**主机：未配置时直接 `provider_unavailable`，不发 ssh）；失败按 `provider_unavailable/network/rate_limited` 等回退 `asset`（按文本匹配现有 clip）。401/402/429 不会抛 500。
 
 当前路由返回 `{ ok, id, provider, durationMs, sentences, audioUrl, fallbacks }`；失败时 HTTP 200 + `{ ok:false, reason, errors }`。注意：sapi/edge 新合成的文件写入 `voiceDir/generated/`，但 **不会** 追加进 manifest，所以随后 `?op=voice&id=gen-…` 会 404；要么在路由里直接用 `result.file` 流式返回，要么把生成结果登记进 manifest。
 
