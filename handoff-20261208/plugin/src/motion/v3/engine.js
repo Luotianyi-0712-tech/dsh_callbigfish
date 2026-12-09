@@ -47,20 +47,12 @@ import { createLine } from './line.js'
 import { createView } from './view.js'
 import { NEUTRAL } from './params.js'
 import { REDUCED_MOTION_GAINS } from './tempo.js'
+import { mulberry32 } from './random.js'
 
 const TAU = Math.PI * 2
 
-
-/** Small deterministic PRNG (mulberry32). */
-export function mulberry32(seed) {
-  let a = seed >>> 0
-  return function rand() {
-    a = (a + 0x6D2B79F5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
+/** Small deterministic PRNG (mulberry32) — single-sourced in `random.js` (W10). */
+export { mulberry32 }
 
 const NOD_MS = 320
 const DEFAULT_GESTURE_HOLD_MS = 2400

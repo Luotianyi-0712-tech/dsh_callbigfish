@@ -15,6 +15,7 @@ import {
 import { SpeechPlayer, planFromRules } from '../speech.js'
 import { createVoicePlayer } from '../../voice/player.js'
 import { DRAG_LINES } from './use-stage-cue.js'
+import { COMPANION_STATE_URL } from './constants.js'
 
 /* ------------------------------------------------------------------ */
 /* P2 companion-state poll (§12)                                        */
@@ -22,7 +23,8 @@ import { DRAG_LINES } from './use-stage-cue.js'
 
 /** 1 s poll cadence for op=companion-state (frozen §12). */
 export const COMPANION_POLL_INTERVAL_MS = 1000
-export const COMPANION_STATE_URL = '/api/live2d-fatfish?op=companion-state'
+/** Poll URL is single-sourced in `constants.js` (W10); re-exported for client/tests. */
+export { COMPANION_STATE_URL }
 
 /**
  * 1 s poll of `op=companion-state&since=<seq>`.

@@ -1,6 +1,10 @@
 /**
  * AC6 · desktop handover for the Web overlay.
  *
+ * W10: renamed from `desktop-presence.js`. The other "presence" in the repo is
+ * `bridge/presence.js` (the host heartbeat file the shell discovers), which is a
+ * different thing; this module is the Web-side handover poll/decision.
+ *
  * When the desktop pet is connected to this host it owns the stage; the DSH Web
  * overlay should disappear instead of showing a second fish. The desktop page
  * keeps one SSE connection to `/desktop/live2d/stream`, so the host can answer a

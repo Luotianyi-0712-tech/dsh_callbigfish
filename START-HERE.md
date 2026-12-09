@@ -1,34 +1,55 @@
-# START HERE — 大肥鱼 Live2D Windows 交接包（2026-12-08）
+# START HERE — 大肥鱼 Live2D · 2026-12-09 清理线
 
-## 这是什么
+> 先读这一页，再读 **`docs/2026-12-09-current-state.md`**（唯一当前真相：分支/提交、68 测试、构建、cargo、UI 证据、未部署项、回滚）。
+> `handoff-20261208/{START-HERE,HANDOFF,QUICKSTART,VERSIONS}.md` 是 **2026-12-08 历史文档**，只保留当时的现场记录；里面的路径/主机/版本/测试数可能过时，不要按它部署。
 
-这是 2026-12-07 那一轮 Windows 实测 + 0.6.10 代码修复后的**完整源码与交接**，供你在 Windows 上直接开下一轮修改/测试。
+## 现在是什么状态
 
-**当前真实状态：A 基本通，B 运行级通但页面内鱼未通；0.6.10 代码已改、测试 65/65，但还没部署到 Windows。**
-不要把这个包当成“已完成验收”。
+2026-12-09 清理线（W0–W10）已在工作树 `dsh-0f6a57f6-e467` 落地，**未合并 master、未部署**：
 
-## 目录
+| 片 | 内容 | 结果 |
+|---|---|---|
+| W0 | 测试解锁 + 跨平台（POSIX 权限/路径） | 68/68 |
+| W1 | 删死代码 | 净 −3,801 行（生产源码 −3,230） |
+| W2 | 公共值/工具单一来源 | 5+3+3+7+16 份副本收敛 |
+| W3 | `routes.js` → 26 行门面 + `src/host` 31 模块 | op 集合 18 POST / 21 GET / 35 不变 |
+| W4 | `companion-ui.js` → 37 行门面 + 18 模块 | 63 导出不变 |
+| W5a/W5b | 换机/换屏/换平台 H1–H30 + 作者痕迹清零 | hardcodes 0 |
+| W6 | `desktop-stage.js` → 278 行 + `src/desktop/` 25 模块 | 41 导出不变 |
+| W7 | `client.js` 的 Stage → 5 模块 / 10 hook | 门面 281 行 |
+| W8 | 真实界面验收环境 `tools/verify/` | Chrome CDP PASS |
+| W9 | 可达性/硬编码/op 护栏 + 壳 29 命令 + 交付材料 | check 全绿 |
+| W10 | 文档真相 + 低风险单源/命名 | 见 `docs/2026-12-09-w10-report.md` |
 
-| 目录 | 内容 |
-|---|---|
-| `outer/` | 外层仓库源码（分支 `task/dialogue-humanlike`，commit `3261e85`；已含 2026-12-07 工作树） |
-| `plugin/` | 插件源码 **0.6.10**（分支 `task/win-fix-impl`，commit `cd072a0`；含 src/test/lib/scripts） |
-| `shell/` | 桌面壳源码 **2.1.0**（分支 `task/shell-win-fix`，commit `e64a996`；含 core/dist/src-tauri） |
-| `docs/` | 诊断计划、执行记录、独立验收 FAIL 清单、0.6.10 修复说明、下一轮 runbook |
-| `artifacts/` | 0.6.10 tgz、2.1.0 壳 exe（EF84，最新 same-monitor + full clamp） |
-| `evidence/` | A/B 关键截图与 state JSON（只作参考，不是全量证据） |
+## 10 分钟自验
 
-## 最先读
+```powershell
+cd handoff-20261208/plugin
+node scripts/test-all.mjs              # 68/68
+npm run build                          # lib/client.js + lib/desktop-stage.*
+npm run check                          # reachability + hardcodes + op-inventory
+node tools/check-companion-wiring.mjs  # 13/13（需先 build）
 
-1. `HANDOFF.md` — 当前问题、已修/未修、文件与 commit。
-2. `QUICKSTART.md` — Windows 上装插件/建壳/起 DSH/跑 S1–S4。
-3. `ISSUES.md` — 独立验收的 P0/P1/P2 清单，下一轮照着改。
-4. `VERSIONS.md` — 版本、分支、sha、回滚。
+# 真实界面（仓库根目录；独立 profile + :3099，不碰用户服务）
+cd ../..
+node tools/verify/run-all.mjs --stop-after
+```
 
-## 三条硬提醒
+壳（源码未部署）：`cd handoff-20261208/shell/src-tauri; cargo check --all-targets; cargo test` → 47/47。
 
-- **不要在 `E:\root\...` 直接启动 exe**：实测会 `0xC0000409`。壳放 `E:\apps\FatFish`，项目源码放 `E:\root\projects\live2d-fatfish`。
-- **0.6.10 没在 Windows 跑过**：装完必须点一次「陪伴通话」确认鱼自动出现；不要只看文件已复制。
-- **鱼窗截图会被 `WDA_EXCLUDEFROMCAPTURE` 排除**：整屏截图看不到鱼不代表鱼不在；用 CDP `Page.captureScreenshot` 抓舞台，或临时把窗口 affinity 设为 `WDA_NONE` 再截。
+## 证据在哪
 
-完整注意事项在 `HANDOFF.md` §5。
+- UI（W10 后）：`E:\root\evidence\live2d-fatfish\20261209-1839-cleanup-baseline`（4 张截图 + `cdp-steps.json/md` + `console.json`）。
+- 桌面舞台 smoke：`20261209-1827-desktop-stage-smoke`。
+- 各片报告：`docs/2026-12-09-w0…w7（含 W5a/W5b）、w9、w10-report.md`；W8 = `docs/2026-12-09-verify-harness.md`；当前状态 = `docs/2026-12-09-current-state.md`。
+
+## 硬提醒
+
+- **不要在 `E:\root\...` 直接启动 exe**：本机会 `0xC0000409`；壳放 `E:\apps\FatFish`。
+- **不要重启用户服务**：本机 DSH `:3082` / tailnet `:8446` 只读；验收固定 `:3099`。
+- **鱼窗截图会被 `WDA_EXCLUDEFROMCAPTURE` 排除**：整屏截图看不到鱼不代表没渲染；用 CDP `Page.captureScreenshot` 抓舞台。
+- **12-08 文档不是当前状态**：入口在 `docs/2026-12-09-current-state.md`，部署/回滚以根 `PROJECT.md` 为准。
+
+## 出问题回滚
+
+见 `PROJECT.md` §回滚：源码 tag `backup/pre-cleanup-20261209`；完整备份 `E:\root\backups\live2d-fatfish\20261209-precleanup\`；插件/壳按部署前备份恢复。

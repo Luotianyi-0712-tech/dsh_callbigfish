@@ -1,5 +1,7 @@
 # 版本与提交（2026-12-08）
 
+> **历史文档（2026-12-08）**：最新状态见 [docs/2026-12-09-current-state.md](../docs/2026-12-09-current-state.md)。本文只保留当时的现场记录；路径、主机、版本、测试数可能已过时，不要按本文部署或回滚。
+
 | 工件 | 版本 | 分支 | commit | 备注 |
 |---|---|---|---|---|
 | 外层仓库 | — | `task/dialogue-humanlike` | `3261e85` | 含 2026-12-07 工作树；`shell/src-tauri/capabilities/remote.json` 为脏改（已复制） |

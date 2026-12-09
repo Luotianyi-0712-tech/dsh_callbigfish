@@ -1,5 +1,7 @@
 # Windows 快速上手（下一轮改测从这里开始）
 
+> **历史文档（2026-12-08）**：最新状态见 [docs/2026-12-09-current-state.md](../docs/2026-12-09-current-state.md)。本文只保留当时的现场记录；路径、主机、版本、测试数可能已过时，不要按本文部署或回滚。
+
 > 所有路径以交接包解压到 `E:\root\projects\live2d-fatfish\handoff-20261208` 为例；你可以改成别的，但**不要放 `E:\root` 下直接运行 exe**。
 
 ## 0. 先确认环境
@@ -41,7 +43,8 @@ Get-Process fatfish-shell -ErrorAction SilentlyContinue | Stop-Process -Force
 ```powershell
 # 需要 VS BuildTools 的 vcvars64 + cargo；shell/dist 必须存在（tauri frontendDist）
 cd .\shell\src-tauri
-cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" && set' > %TEMP%\vcvars.txt
+# 最简单：在 "Developer PowerShell for VS" 里直接 cargo build --release；否则把本机 vcvars64.bat 路径填进下一行
+cmd /c 'call "<本机 vcvars64.bat 路径>" && set' > %TEMP%\vcvars.txt
 # 在同一个 cmd 里 set 环境后：
 cargo build --release
 # 产物 target\release\fatfish-shell.exe
@@ -70,7 +73,7 @@ cargo build --release
 
 ## 5. 跑 B（8444）
 
-- 在 Windows Chrome 打开 `https://home-nas.tail4c9a02.ts.net:8444/`。
+- 在 Windows Chrome 打开你的 DSH Web 地址（本机 `http://127.0.0.1:3082/`，或实际的 tailnet 地址；以当前环境为准）。
 - 先确认插件版本 0.6.9/0.6.10；设置页应显示「她的家（固定）：大肥鱼·陪伴」、已置顶。
 - 通话可用 API 先验：
 

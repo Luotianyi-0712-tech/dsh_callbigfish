@@ -1,33 +1,82 @@
 # 大肥鱼 live2d-fatfish · PROJECT
 
+> 一页纸：源码 / 构建 / 测试 / 验收 / 部署 / 回滚。**当前状态与最近证据**见 `docs/2026-12-09-current-state.md`。
+> 2026-12-08 的交接文档在 `handoff-20261208/`（顶部有历史横幅），只作当时现场记录，不要按它部署。
+
 ## 是什么
-- DSH 插件 `dsh-live2d-fatfish`：Live2D 舞台、陪伴通话页、陪伴设置页（host + client）。
-- Windows Tauri 壳 `fatfish-shell`：透明桌宠窗口、四组托盘、隐藏=停止渲染、通话计时 HUD。
-- Chrome 扩展「大肥鱼陪看桥」：只读上报当前标签页视频进度（0.1.x）。
 
-## 入口
-- Linux 源码：`~/dsh/projects/live2d-fatfish`（外层 git：shell/ext/docs；内层 `plugin/` 独立 git）。
-- Windows 壳安装：`E:\apps\FatFish\fatfish-shell.exe`（`E:\root\apps\FatFish` 是 junction）；启动 `fatfish-start.cmd`（设 `FATFISH_STAGE_URL`/`FATFISH_BIND_TOKEN`）或计划任务 `FatFishStart3`。
-- **注意**：可执行文件不要放 `E:\root\...`，实测会 0xC0000409 崩溃。
-- 运行中的 host：Linux DSH `https://home-nas.tail4c9a02.ts.net:8444`（插件 profile=web）。
+- DSH 插件 `dsh-live2d-fatfish` **0.7.3**：DSH Web 里的 Live2D 舞台、陪伴通话页、陪伴设置页；Host 侧 `live2d_perform` 工具、performance 投影、规则/LLM 导演、记忆/语音/屏幕服务、模型路由。
+- Windows Tauri 壳 `fatfish-shell` **2.1.0**：透明桌宠窗口（四组托盘）、隐藏=停止渲染、通话计时 HUD、桌面舞台页。
+- Chrome 扩展「大肥鱼陪看桥」**0.1.x**：只读上报当前标签页视频进度。
 
-## 怎么跑
-- 插件：`cd plugin && npm run build && npm pack` → `dsh plugin --profile web add <tgz>` → `sudo systemctl restart dsh-web`。
-- 壳：`cd shell && cargo build --release --manifest-path src-tauri/Cargo.toml -j 8` → 备份旧 exe → 覆盖 `apps/FatFish` → 重启 `FatFishStart3`。
-- 扩展：Chrome `chrome://extensions` 加载/刷新 `ext/` 目录（Chrome 156+ 不能命令行加载）。
+## 源码（当前工作树）
 
-## 怎么验
-- L1：`plugin/node scripts/test-all.mjs`（全绿）、`ext/node --test test/*.mjs`、`cargo check --target x86_64-pc-windows-msvc`。
-- L2：Windows 进程在 Session 1；Linux `/desktop/live2d/status` → `clients≥1`。
-- L3：真实界面点「陪伴通话」→ 涟漪 → 信号乱码 → 横条揭示 → 通话条计时；托盘四组菜单；桌面鱼右上角计时。
-- 证据：`E:\root\evidence\live2d-fatfish\<时间>-<主题>\`。
+| 路径 | 内容 |
+|---|---|
+| `handoff-20261208/plugin/` | 插件源码 + `test/`（68 个测试文件）+ `scripts/`（构建/护栏）+ `contract.js`（共享契约单一来源） |
+| `handoff-20261208/shell/` | 壳源码（嵌套 git，分支 `baseline`；`src-tauri/` + `core/` + `dist/`） |
+| `handoff-20261208/outer/ext/` | Chrome 扩展 |
+| `tools/verify/` | 真实界面验收（独立 profile `ffverify`、端口 3099、Chrome CDP） |
+| `docs/` | 清理计划、重审核、W0–W10 报告、当前状态、历史审计 |
 
-## 部署 / 回滚
-- 插件回滚：`dsh plugin --profile web add ~/.dsh/backups/dsh-live2d-fatfish-0.3.1-rollback.tgz` → 重启。
-- 壳回滚：`E:\apps\FatFish\fatfish-shell.exe.bak-*` 覆盖 + 重启任务。
-- 配置：`%APPDATA%\fatfish-shell\hosts.json`（activeHost 应为 `linux`）；`~/.dsh/profiles/web/cordis.patch.yml`。
+工作树：`E:\root\projects\live2d-fatfish\.agents\worktrees\dsh-0f6a57f6-e467`（分支 `dsh-0f6a57f6-e467`）。
+**可执行文件不要放 `E:\root`**（实测 0xC0000409）；壳装到 `E:\apps\FatFish`，源码放 `E:\root\projects`。
 
-## 已知
-- Windows sshd 偶发拒绝新认证（TCP 通、认证包 reset）；等几分钟自愈。
-- 桌面鱼可能停在副屏（stage-state 记 DISPLAY5）；托盘「显示窗口」会拉回。
-- 线上插件版本以 `~/.dsh/profiles/web/node_modules/dsh-live2d-fatfish/package.json` 为准。
+## 构建
+
+```powershell
+cd handoff-20261208/plugin
+npm install            # 首次 / 换机
+npm run build          # build-vts(缺源 skip) → content → client → desktop-stage；产物在 lib/（已 gitignore）
+
+cd ../shell/src-tauri
+cargo check --all-targets
+cargo build --release  # 需要 VS BuildTools 的 vcvars64 + shell/dist（tauri frontendDist）
+```
+
+## 测试 / 护栏
+
+```powershell
+cd handoff-20261208/plugin
+node scripts/test-all.mjs              # 68/68 test files（约 16 s）
+npm run check                          # reachability + hardcodes + op-inventory
+node tools/check-companion-wiring.mjs  # 13/13（读壳/扩展源码；需要先 npm run build）
+
+cd ../shell/src-tauri
+cargo check --all-targets
+cargo test                             # 47/47
+```
+
+以上都是 Node / 静态检查，不需要起服务。
+
+## 真实界面验收
+
+```powershell
+# 在仓库根目录；一条命令：构建 tgz → 装 ffverify → 起 127.0.0.1:3099 → Chrome CDP 点击/截图
+node tools/verify/run-all.mjs --stop-after
+```
+
+- 不碰用户 DSH（本机 `:3082` / tailnet `:8446`），固定用独立 profile + 3099 端口。
+- 最近 PASS：`E:\root\evidence\live2d-fatfish\20261209-1839-cleanup-baseline`（W10 后全量：舞台/通话/设置/console 全绿）；桌面舞台 smoke：`20261209-1827-desktop-stage-smoke`。
+- 机制、选择器与故障排查：`docs/2026-12-09-verify-harness.md`。
+
+## 部署（2026-12-09 清理线尚未部署）
+
+- 用户 `~/.dsh/profiles/web` 里是 2026-12-08 安装的同号 0.7.3；`E:\apps\FatFish\fatfish-shell.exe` 仍是 2026-12-07 的旧壳。12-09 的源码改动都还没上线。
+- 插件：`npm run build && npm pack` → 备份 profile → `dsh plugin --profile web add <tgz>` → 重启对应 DSH 服务。
+- 壳：备份 `E:\apps\FatFish\fatfish-shell.exe` → 覆盖新 exe → 重启计划任务（必须 Session 1；SSH 的 Session 0 起不了 GUI）。
+- 扩展：`chrome://extensions` 重新加载 `handoff-20261208/outer/ext`。
+- 部署后回读：插件版本、壳日志 `shell=2.1.0`，并点一遍舞台 / 陪伴通话 / 陪伴设置 / 托盘菜单。
+
+## 回滚
+
+- 源码：tag `backup/pre-cleanup-20261209`（`16aa4ee`）；完整备份 `E:\root\backups\live2d-fatfish\20261209-precleanup\`（source zip / shell tar / WIP patch）。
+- 插件：恢复 `~/.dsh/backups/` 里部署前的 profile 备份，或 `dsh plugin --profile web add <旧 tgz>`。
+- 壳：用 `fatfish-shell.exe.bak-*` 覆盖回 + 重启任务；源码用嵌套 git `git -C handoff-20261208/shell log` 回退。
+- 配置：改 `cordis.patch.yml` 前先备份；换机后 `hosts.json` 的 activeHost 按实际环境重设。
+
+## 已知边界
+
+- 鱼窗截图会被 `WDA_EXCLUDEFROMCAPTURE` 排除：整屏看不到鱼不代表没渲染，用 CDP 截舞台。
+- 线上版本以实际 profile 的 `node_modules/dsh-live2d-fatfish/package.json` 为准，不要只看源码版本号。
+- 换机：verify 的环境变量（模型目录 / Chrome / 端口）见 `docs/2026-12-09-verify-harness.md` §7。

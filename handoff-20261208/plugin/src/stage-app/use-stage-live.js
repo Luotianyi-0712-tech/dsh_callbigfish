@@ -89,7 +89,8 @@ export const toolActivity = createStore({ sessionId: null, seq: 0, type: null, n
 
 /** A companion line is only shown when it is this fresh (§AC9). */
 export const COMPANION_SPEECH_WINDOW_MS = 20_000
-export const COMPANION_STATE_URL = '/api/live2d-fatfish?op=companion-state'
+/** Poll URL is single-sourced in `constants.js` (W10). */
+export { COMPANION_STATE_URL } from './constants.js'
 
 /**
  * May the Web overlay show this companion speech right now?

@@ -20,6 +20,7 @@
  */
 
 import { clamp } from '../../../shared/util/num.js'
+import { mulberry32 } from './random.js'
 
 const TAU = Math.PI * 2
 
@@ -79,17 +80,6 @@ export const AMBIENT_GAINS = Object.freeze({
   speaking: Object.freeze({ big: 0.45, saccade: 0.7 }),
   action: Object.freeze({ big: 0, saccade: 0.3 }),
 })
-
-/** Small deterministic PRNG (mulberry32), same as the engine's. */
-export function mulberry32(seed) {
-  let a = seed >>> 0
-  return function rand() {
-    a = (a + 0x6D2B79F5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
 
 /**
  * @param {object} [options]

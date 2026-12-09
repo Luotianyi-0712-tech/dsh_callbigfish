@@ -7,6 +7,15 @@
 - Host: `live2d_perform` tool, `live2d.performance` projection, planner (rules + optional LLM), memory/voice/screen services, model route.
 - Client: full-stage Live2D overlay (`lib/client.js`), v3 engine in `src/motion/v3/` (the only motion layer), pointer gaze, speech beats, emoji bubbles, localStorage mood/outfit persistence.
 
+## Terms (one meaning each)
+
+- **stage** — the Live2D overlay inside the DSH Web page (`src/client.js` → `src/stage-app/Stage.js`; DOM `[data-testid=live2d-fatfish-stage]`).
+- **overlay panel** — floating panels next to the stage (`src/panels.js`), only in the Web overlay.
+- **settings page** — full-page companion settings surface (`src/companion/ui/pages/settings*.js`), opened by 「陪伴设置」.
+- **companion panel** — small widgets *inside* the settings page (`src/companion/ui/panels/*`), not `src/panels.js`.
+- **desktop page** — the page loaded by the Tauri shell (`/desktop/live2d/stage`); not the DSH Web overlay.
+- **shell** — the Windows tray pet process `fatfish-shell` (`handoff-20261208/shell`), which owns its own window/tray/call HUD.
+
 ## Build
 
 ```bash

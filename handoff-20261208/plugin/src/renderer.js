@@ -47,6 +47,7 @@
 export const MODEL_URL = '/api/live2d-fatfish?op=model3'
 export const CORE_URL = '/api/live2d-fatfish?op=core'
 
+import { EMOTION_ATOMS, LOOK_PARAMS, MOTION_PARAMS, OUTFIT_PRESETS } from '../contract.js'
 import { MASK_INTERVAL_MS, STAGE_MAX_RENDER_DPR } from '../shared/protocol.js'
 import { createEngine } from './motion/v3/index.js'
 import { regionAt as resolveRegion } from './motion/v3/regions.js'
@@ -74,18 +75,11 @@ export const DEFAULT = {
 
 export const FACE_KEYS = ['key1', 'key2', 'key3', 'key4', 'key5', 'key6', 'key7', 'key8', 'key9', 'key10', 'key11', 'key12', 'key13']
 
-export const EMOTION_ATOMS = {
-  neutral: {},
-  happy: { key7: 1 },
-  excited: { key9: 1, AngleY: -3 },
-  shy: { key5: 1, key7: 1, key13: 1, AngleY: 5, AngleZ: 6 },
-  sad: { key2: 1, AngleY: -6 },
-  angry: { key6: 1, key1: 1, AngleZ: -5 },
-  smug: { key6: 1, key9: 1, AngleZ: 5 },
-  confused: { key3: 1, AngleZ: 8 },
-  surprised: { key5: 1, key13: 1, AngleY: -8 },
-  love: { key4: 1, key7: 1, AngleZ: 3 },
-}
+/**
+ * Emotion key atoms. Values are single-sourced in `contract.js` (W10) and
+ * re-exported here so the renderer keeps its historical export surface.
+ */
+export { EMOTION_ATOMS }
 
 /**
  * Continuous face atoms (N4.1). Unlike the `key*` switches these are real
@@ -110,21 +104,15 @@ export const EMOTION_FACE_ATOMS = {
 export const FACE_INTENSITY_LEVELS = [0.2, 0.4, 0.6, 0.8, 1]
 
 /**
- * Outfit presets (carried over from N3 unchanged).
+ * Outfit presets (carried over from N3 unchanged; values live in `contract.js`
+ * and are re-exported here — W10 single source).
  * N4A evidence correction: Clothes1=1 is the moc3 default and renders the
  * SHORT skirt; Clothes1=0 (what `裙子切换` exp3 adds: -1) renders the LONG
  * skirt. The plan's P2 label says 短裙, but P2 sets Clothes1=0, i.e. long.
  * Values are kept byte-identical to N3 so existing cues do not change; flip
  * P1/P2 only if the label wins over the current look.
  */
-export const OUTFIT_PRESETS = {
-  P1: { Clothes1: 1, Clothes2: 0, Clothes3: 0, Clothes4: 0, Clothes5: 1 },
-  P2: { Clothes1: 0, Clothes2: 0, Clothes3: 0, Clothes4: 0, Clothes5: 1 },
-  P3: { Clothes1: 0, Clothes2: 0.4, Clothes3: 0, Clothes4: 1, Clothes5: 0 },
-  P4: { Clothes1: 1, Clothes2: 1, Clothes3: 0, Clothes4: 0, Clothes5: 1 },
-  P5: { Clothes1: 0, Clothes2: 0.4, Clothes3: 1, Clothes4: 1, Clothes5: 1 },
-  P6: { Clothes1: 0, Clothes2: 1, Clothes3: 1, Clothes4: 1, Clothes5: 0 },
-}
+export { OUTFIT_PRESETS }
 
 /** Clothes parameters the S5 outfit toggles may override. */
 export const OUTFIT_KEYS = Object.freeze(['Clothes1', 'Clothes2', 'Clothes3', 'Clothes4', 'Clothes5'])
@@ -175,20 +163,11 @@ export const FLASH_ALIASES = Object.freeze({
   加载: 'loading',
 })
 
-export const LOOK_PARAMS = {
-  user: { AngleX: 0, AngleY: 0, PositionX: 0, ParamEyeBallX: 0, ParamEyeBallY: 0 },
-  screen: { AngleX: 0, AngleY: -8, PositionX: 0, ParamEyeBallX: 0, ParamEyeBallY: -0.3 },
-  away: { AngleX: 18, AngleY: 0, PositionX: 3, ParamEyeBallX: -0.7, ParamEyeBallY: 0.1 },
-  down: { AngleX: -4, AngleY: 14, PositionX: -1, ParamEyeBallX: 0.1, ParamEyeBallY: -0.8 },
-}
+/** Gaze/head offsets per look; values live in `contract.js` (W10). */
+export { LOOK_PARAMS }
 
-export const MOTION_PARAMS = {
-  none: {},
-  hand_raise: { Movement2: 1 },
-  point_on: { Movement3: 1 },
-  grass_on: { Movement1: 1 },
-  tracking_lost: { AngleX: 8, AngleY: 6, ParamEyeBallX: 0.2 },
-}
+/** Motion channel values per gesture; values live in `contract.js` (W10). */
+export { MOTION_PARAMS }
 
 export const HAND_MOTION_INDEX = { hand_raise: 0, point_on: 2, grass_on: 4 }
 

@@ -18,7 +18,7 @@ const React = (typeof require === 'function' ? require('react') : null) || REACT
 
 import { useSessionLiveText, toolEventsOf } from './live-text.js'
 import { perfFromConfig } from './perf.js'
-import { createDesktopPresencePoll, shouldHideWebSurface } from './desktop-presence.js'
+import { createDesktopPresencePoll, shouldHideWebSurface } from './desktop-handover.js'
 import { createSessionAutoBind, createSessionStatusPoll } from './session-status.js'
 import { registerCompanionSlots } from './companion-ui.js'
 import { Stage } from './stage-app/Stage.js'

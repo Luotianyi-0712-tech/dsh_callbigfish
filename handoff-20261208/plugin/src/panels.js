@@ -8,6 +8,10 @@
  *
  * They read/write only the Host routes; no node imports, no model files.
  *
+ * Scope (W10): this file serves the **Web overlay only**. The settings-page
+ * widgets (`src/companion/ui/panels/*`), the call page and the Tauri desktop page
+ * never import it. Terminology table: `plugin/README.md` §Terms.
+ *
  * React is resolved lazily for the same reason as `bubble.js`: the pure helpers
  * below stay importable from a Node test without a DOM or a React copy.
  */

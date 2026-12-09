@@ -2,16 +2,16 @@
  * AC6 · Web overlay handover decision + presence poll.
  *
  * The Web overlay must yield while a desktop pet holds the host SSE stream and
- * come back when it disconnects. `src/desktop-presence.js` is React-free, so the
- * polling and config decision are tested here; `client.js` only binds it to
- * `useSyncExternalStore`.
+ * come back when it disconnects. `src/desktop-handover.js` (renamed from
+ * desktop-presence.js in W10) is React-free, so the polling and config decision
+ * are tested here; `client.js` only binds it to `useSyncExternalStore`.
  *
- * Run: node test/desktop-presence-poll.test.mjs
+ * Run: node test/desktop-handover-poll.test.mjs
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createDesktopPresencePoll, shouldHideWebSurface } from '../src/desktop-presence.js'
+import { createDesktopPresencePoll, shouldHideWebSurface } from '../src/desktop-handover.js'
 
 function response(json, status = 200) {
   return {

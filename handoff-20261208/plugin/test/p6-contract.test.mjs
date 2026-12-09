@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { createTool } from '../tool.js'
 import { PerformanceDirector, validateCue, foldPerformanceEvent } from '../director.js'
 import { EMOTIONS, MOTIONS, LOOKS, OUTFITS, SYSTEM_PROMPT, CONTRACT_VERSION } from '../contract.js'
+import * as contract from '../contract.js'
+import * as renderer from '../src/renderer.js'
 
 const { tool, director } = createTool(new PerformanceDirector({ now: (() => { let t = 0; return () => (t += 2000) })() }))
 assert.equal(CONTRACT_VERSION, '0.1.0')
@@ -10,6 +12,12 @@ assert.deepEqual(tool.parameters.properties.emotion.enum, EMOTIONS)
 assert.deepEqual(tool.parameters.properties.motion.enum, MOTIONS)
 assert.deepEqual(tool.parameters.properties.look.enum, LOOKS)
 assert.deepEqual(tool.parameters.properties.outfit.enum, OUTFITS)
+// W10: the four performance tables are re-exported from contract.js, not copied.
+// Strict equality (same object) is the point: editing contract.js can never
+// drift from what the stage paints.
+for (const name of ['EMOTION_ATOMS', 'OUTFIT_PRESETS', 'MOTION_PARAMS', 'LOOK_PARAMS']) {
+  assert.equal(renderer[name], contract[name], `renderer.${name} must be contract.${name}`)
+}
 assert.ok(!JSON.stringify(tool.parameters).includes('[joy]'))
 assert.ok(!JSON.stringify(tool.parameters).includes('[motion:'))
 assert.ok(SYSTEM_PROMPT.includes('call live2d_perform'))
