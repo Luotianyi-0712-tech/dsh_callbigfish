@@ -16,7 +16,8 @@
     "test:p6": "node test/p6-contract.test.mjs",
     "test:bridge": "node --test test/cue-bus.test.mjs test/stage-director.test.mjs",
     "test:desktop": "node --test test/desktop-*.test.mjs",
-    "build:desktop-stage": "node scripts/build-desktop-stage.mjs"
+    "build:desktop-stage": "node scripts/build-desktop-stage.mjs",
+    "check": "node scripts/check-reachability.mjs && node scripts/check-hardcodes.mjs && node test/op-inventory.test.mjs"
   },
   "dsh": {
     "bundle": {

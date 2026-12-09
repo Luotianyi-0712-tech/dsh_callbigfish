@@ -1,0 +1,1653 @@
+diff --git a/core/src/state.rs b/core/src/state.rs
+index 23e80dc..cd56da9 100644
+--- a/core/src/state.rs
++++ b/core/src/state.rs
+@@ -12,11 +12,52 @@ use crate::geometry::{clamp_visible, Rect};
+ const STATE_VERSION: u32 = 1;
+ const DEFAULT_DPI: u32 = 96;
+ const DEFAULT_SCALE: f64 = 1.0;
+-/// Bootstrap bbox (CSS px) used before the page has measured the model.
+-const DEFAULT_CSS_WIDTH: f64 = 640.0;
+-const DEFAULT_CSS_HEIGHT: f64 = 800.0;
++
++/* ==================================================================== */
++/* stage geometry contract (H1/H2/H4)                                   */
++/* ==================================================================== */
++
++/// Stage window box at scale 1, CSS px. **Mirror of**
++/// `plugin/shared/protocol.js` (`STAGE_BASE_WIDTH/HEIGHT`); the plugin and the
++/// shell each have a test pinning these numbers, so a change on one side
++/// fails there instead of drifting (the page used to be 640x900 while the
++/// shell bootstrapped 640x800 and `tauri.conf.json` opened 720x900).
++pub const STAGE_BASE_WIDTH_CSS: f64 = 640.0;
++pub const STAGE_BASE_HEIGHT_CSS: f64 = 800.0;
++/// Stage scale band; `STAGE_SCALE_MAX` is the hard cap, the page derives a
++/// lower per-screen cap with [`stage_max_scale_for_work`] (H2).
++pub const STAGE_SCALE_MIN: f64 = 0.6;
++pub const STAGE_SCALE_MAX: f64 = 1.8;
++pub const STAGE_SCALE_STEP: f64 = 0.1;
+ /// How much of the window must stay reachable when restoring / clamping.
+-const DEFAULT_MIN_VISIBLE: f64 = 64.0;
++pub const STAGE_MIN_VISIBLE: f64 = 64.0;
++/// Canvas device-pixel cap (mirror only: the renderer lives in the page).
++pub const STAGE_MAX_RENDER_DPR: f64 = 2.0;
++/// Quantisation step of a derived scale (5 %; the wheel grid is 10 %).
++pub const STAGE_SCALE_QUANTUM: f64 = 0.05;
++
++/// The largest scale whose window still fits `work_height_css` (H2).
++///
++/// Floored to [`STAGE_SCALE_QUANTUM`] so the derived cap is a stable number,
++/// and never below [`STAGE_SCALE_MIN`] (a screen shorter than that cannot be
++/// served better; the shell then clamps the overflow). Mirrors
++/// `maxStageScaleForWork()` in `plugin/shared/protocol.js`.
++///
++/// 1080p @150 % (work 693 CSS) -> 0.85 ; 2560x1600 @150 % (1019) -> 1.25.
++pub fn stage_max_scale_for_work(work_height_css: f64) -> f64 {
++    if !work_height_css.is_finite() || work_height_css <= 0.0 {
++        return STAGE_SCALE_MAX;
++    }
++    let capped = (work_height_css / STAGE_BASE_HEIGHT_CSS).min(STAGE_SCALE_MAX);
++    let stepped = (capped / STAGE_SCALE_QUANTUM + 1e-9).floor() * STAGE_SCALE_QUANTUM;
++    let rounded = (stepped * 100.0).round() / 100.0;
++    rounded.clamp(STAGE_SCALE_MIN, STAGE_SCALE_MAX)
++}
++
++/// Bootstrap bbox (CSS px) used before the page has measured the model.
++const DEFAULT_CSS_WIDTH: f64 = STAGE_BASE_WIDTH_CSS;
++const DEFAULT_CSS_HEIGHT: f64 = STAGE_BASE_HEIGHT_CSS;
++const DEFAULT_MIN_VISIBLE: f64 = STAGE_MIN_VISIBLE;
+ 
+ fn default_dpi() -> u32 {
+     DEFAULT_DPI
+@@ -52,9 +93,17 @@ pub struct StageState {
+     /// Schema version, currently 1.
+     pub version: u32,
+     /// Monitor device name (`\\.\DISPLAY1`) the window was last on.
++    ///
++    /// H25: Windows device names (`\\.\DISPLAY5`) are meaningless on other
++    /// platforms, and a state file synced between machines carries a name that
++    /// can never match. It is a *hint* only: `select_monitor` falls back to the
++    /// primary monitor when the name is absent or unknown. Non-Windows hosts
++    /// should write `null` here.
+     #[serde(default, rename = "monitorName", alias = "monitor_name")]
+     pub monitor_name: Option<String>,
+-    /// Monitor DPI (96 = 100%).
++    /// Monitor DPI (96 = 100%) **as last observed**, not a setting (H9): the
++    /// shell overwrites it on every start (`note_dpi`), so a moved window / new
++    /// display / different scaling corrects it on the next boot.
+     #[serde(default = "default_dpi")]
+     pub dpi: u32,
+     /// Window top-left, physical pixels.
+@@ -133,6 +182,47 @@ mod tests {
+     use super::*;
+     use serde_json::json;
+ 
++    /// H1/H2/H4: the numbers the plugin's `shared/protocol.js` exports. Pinned
++    /// here so a one-sided change fails in the side that forgot.
++    #[test]
++    fn stage_geometry_contract_matches_the_plugin() {
++        assert_eq!(STAGE_BASE_WIDTH_CSS, 640.0);
++        assert_eq!(STAGE_BASE_HEIGHT_CSS, 800.0);
++        assert_eq!(STAGE_SCALE_MIN, 0.6);
++        assert_eq!(STAGE_SCALE_MAX, 1.8);
++        assert_eq!(STAGE_SCALE_STEP, 0.1);
++        assert_eq!(STAGE_MIN_VISIBLE, 64.0);
++        assert_eq!(STAGE_MAX_RENDER_DPR, 2.0);
++        assert_eq!(DEFAULT_CSS_HEIGHT, STAGE_BASE_HEIGHT_CSS);
++    }
++
++    /// The same table as `test/desktop-stage.test.mjs`: a 1080p @150 % laptop
++    /// and this 2560x1600 @150 % screen must both fit inside the work area.
++    #[test]
++    fn derived_scale_cap_keeps_the_window_on_screen() {
++        let cases = [
++            (693.0_f64, 0.85_f64),  // 1920x1080 @150%: work 1280x693 CSS
++            (1019.0, 1.25),         // 2560x1600 @150% (this machine)
++            (748.0, 0.90),          // 2560x1600 @200%
++            (1392.0, 1.70),         // 3840x2160 @150%
++            (728.0, 0.90),          // 1366x768 @100%
++            (1040.0, 1.30),         // 1920x1080 @100%
++        ];
++        for (work, expected) in cases {
++            let scale = stage_max_scale_for_work(work);
++            assert!(
++                (scale - expected).abs() < 1e-9,
++                "work {work} -> {scale}, expected {expected}"
++            );
++            // The window never grows past the work area's height.
++            assert!(scale * STAGE_BASE_HEIGHT_CSS <= work + 0.5, "window taller than work");
++        }
++        // Unknown/degenerate input keeps the hard cap; tiny screens keep the floor.
++        assert_eq!(stage_max_scale_for_work(f64::NAN), STAGE_SCALE_MAX);
++        assert_eq!(stage_max_scale_for_work(0.0), STAGE_SCALE_MAX);
++        assert_eq!(stage_max_scale_for_work(300.0), STAGE_SCALE_MIN);
++    }
++
+     fn work_area() -> Rect {
+         Rect {
+             x: 0.0,
+diff --git a/docs/HOSTS.md b/docs/HOSTS.md
+index 41752cc..23b63be 100644
+--- a/docs/HOSTS.md
++++ b/docs/HOSTS.md
+@@ -11,7 +11,7 @@
+ <baseUrl><stagePath>#t=<token>
+ ```
+ 
+-例：`http://100.86.115.47:3098/desktop/live2d/stage#t=<token>`。
++例：`http://192.168.1.10:3080/desktop/live2d/stage#t=<token>`。
+ 
+ token 只放在 URL fragment（`#` 之后）：不会进 HTTP 请求行、不会进 host 访问日志；
+ stage 页用它在本地换 HttpOnly cookie 后把 fragment 清掉。
+@@ -39,7 +39,7 @@ notepad "%APPDATA%\fatfish-shell\hosts.json"
+ |---|---|---|
+ | `activeHost` | 否 | 启动默认 host；缺省 `selfcheck` |
+ | `hosts.<key>.label` | 否 | 托盘菜单显示名，缺省用 key |
+-| `hosts.<key>.baseUrl` | 二选一 | 固定地址，如 `http://100.86.115.47:3098` |
++| `hosts.<key>.baseUrl` | 二选一 | 固定地址，如 `http://192.168.1.10:3080` |
+ | `hosts.<key>.stagePath` | 否 | 缺省 `/desktop/live2d/stage`；允许不带前导 `/` |
+ | `hosts.<key>.presencePath` | 二选一 | host 侧 `createPresence({ file })` 写的同一个文件；壳每 2s 读一次，host 重启/换端口自动跟上 |
+ | `hosts.<key>.token` | 否 | 桌面 bind token；值里带 `<`/`>` 视为占位符，按空处理 |
+@@ -73,9 +73,9 @@ tokens 只从这些来源取，源码、`hosts.example.json`、日志里都没
+ booting
+ single instance: primary
+ hosts: loaded path=C:\Users\luo\AppData\Roaming\fatfish-shell\hosts.json
+-hosts: source=... active=sister names=["sister", "meimei", "selfcheck"] token=config/none
+-target: host=sister url host=100.86.115.47 path=/desktop/live2d/stage
+-navigate ok host=100.86.115.47
++hosts: source=... active=lan names=["lan", "local", "selfcheck"] token=config/none
++target: host=lan url host=192.168.1.10 path=/desktop/live2d/stage
++navigate ok host=192.168.1.10
+ tray ready
+ window ready label=main size=480x720 scale=1.00 ...
+ ```
+@@ -120,7 +120,7 @@ Rust 默认 toolchain 是 GNU，Tauri 在 Windows 上要走 MSVC：
+ ```bat
+ rustup default stable-x86_64-pc-windows-msvc
+ call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+-cd /d C:\dsh\workspace\fatfish-tauri\src-tauri
++cd /d <checkout>\shell\src-tauri
+ cargo check                     :: 只查类型，不动 exe
+ cargo build --release           :: 出 exe：src-tauri\target\release\fatfish-shell.exe
+ ```
+@@ -133,7 +133,7 @@ cargo build --release           :: 出 exe：src-tauri\target\release\fatfish-sh
+ NSIS 需要 Tauri CLI（npm）：
+ 
+ ```bat
+-cd /d C:\dsh\workspace\fatfish-tauri
++cd /d <checkout>\shell
+ npm install
+ npx tauri build
+ :: 产物：src-tauri\target\release\bundle\nsis\FatFish_0.1.0_x64-setup.exe
+diff --git a/docs/R10-M1.md b/docs/R10-M1.md
+index 7e21904..bb4e575 100644
+--- a/docs/R10-M1.md
++++ b/docs/R10-M1.md
+@@ -109,7 +109,7 @@ FATFISH_PRESENCE > FATFISH_STAGE_URL > --stage= > 位置参数 URL > --host=
+ ## 6. 构建与版本
+ 
+ ```bash
+-/home/luo/dsh/bin/r10-build-shell.sh    # flock 串行；tar+scp 到 Windows 后 cargo build --release
++bin/r10-build-shell.sh    # 构建机脚本：flock 串行；tar+scp 到 Windows 后 cargo build --release
+ ```
+ 
+ - 版本：壳 **2.0.0**（`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`package.json` 同步）。
+diff --git a/hosts.example.json b/hosts.example.json
+index c11465d..e4c2143 100644
+--- a/hosts.example.json
++++ b/hosts.example.json
+@@ -1,23 +1,23 @@
+ {
+-  "$comment": "FatFish shell host registry. Copy to %APPDATA%\\fatfish-shell\\hosts.json (or next to fatfish-shell.exe for a portable build) and fill in the tokens. Never commit a real token: the shipped value is the literal placeholder <token>, which the shell treats as empty.",
+-  "activeHost": "sister",
++  "$comment": "FatFish shell host registry. Copy to %APPDATA%\\fatfish-shell\\hosts.json on Windows, or to $XDG_CONFIG_HOME/fatfish-shell/hosts.json (usually ~/.config/fatfish-shell/hosts.json) on macOS/Linux — or next to fatfish-shell.exe for a portable build — then fill in your own address and token. Never commit a real token: the shipped value is the literal placeholder <token>, which the shell treats as empty. \"activeHost\" points at the diagnostic entry so a freshly copied example never dials somebody else's machine; a local DSH usually needs no entry at all (the plugin's presence heartbeat is discovered automatically).",
++  "activeHost": "selfcheck",
+   "hosts": {
+-    "sister": {
+-      "label": "姐姐（Linux n3 host）",
++    "selfcheck": {
++      "label": "自检",
++      "kind": "diagnostic"
++    },
++    "lan": {
++      "label": "局域网 / 固定地址 DSH（示例，请改成你自己的）",
+       "kind": "fixed",
+-      "baseUrl": "http://100.86.115.47:3098",
++      "baseUrl": "http://192.168.1.10:3080",
+       "stagePath": "/desktop/live2d/stage",
+       "token": "<token>"
+     },
+-    "meimei": {
+-      "label": "妹妹（Windows host）",
++    "local": {
++      "label": "本机 DSH（presence 心跳，通常不必手填）",
+       "kind": "presence",
+       "presencePath": "%LOCALAPPDATA%\\dsh\\fatfish-presence.json",
+       "token": "<token>"
+-    },
+-    "selfcheck": {
+-      "label": "自检",
+-      "kind": "diagnostic"
+     }
+   }
+ }
+diff --git a/src-tauri/build.rs b/src-tauri/build.rs
+index 7184cdb..2c20be5 100644
+--- a/src-tauri/build.rs
++++ b/src-tauri/build.rs
+@@ -23,10 +23,22 @@ fn main() {
+         "get_stage_state",
+         "start_drag",
+         "report_ready",
++        "show_window",
+         "set_passthrough_lock",
+         "open_diagnostic",
+         "open_hosts_config",
+         "reload_hosts",
++        "retry_conn",
++        "conn_state",
++        "fps_tier",
++        "set_panel_mode",
++        "config_get",
++        "config_probe",
++        "config_save",
++        "pair_start",
++        "pair_poll",
++        "pair_cancel",
++        "config_close",
+         "capture_screen",
+         "read_smtc",
+         "read_foreground",
+diff --git a/src-tauri/capabilities/remote.json b/src-tauri/capabilities/remote.json
+index 3bd2f2f..c0b5a1b 100644
+--- a/src-tauri/capabilities/remote.json
++++ b/src-tauri/capabilities/remote.json
+@@ -8,7 +8,6 @@
+   "local": false,
+   "remote": {
+     "urls": [
+-      "https://home-nas.tail4c9a02.ts.net:8444",
+       "http://*:*",
+       "https://*:*"
+     ]
+diff --git a/src-tauri/permissions/autogenerated/config_close.toml b/src-tauri/permissions/autogenerated/config_close.toml
+index 1998a0f..211eec8 100644
+--- a/src-tauri/permissions/autogenerated/config_close.toml
++++ b/src-tauri/permissions/autogenerated/config_close.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for R10 M5: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-config-close"
+diff --git a/src-tauri/permissions/autogenerated/config_get.toml b/src-tauri/permissions/autogenerated/config_get.toml
+index 82e1495..92887d4 100644
+--- a/src-tauri/permissions/autogenerated/config_get.toml
++++ b/src-tauri/permissions/autogenerated/config_get.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for R10 M5: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-config-get"
+diff --git a/src-tauri/permissions/autogenerated/config_probe.toml b/src-tauri/permissions/autogenerated/config_probe.toml
+index 998725a..b5f0b6f 100644
+--- a/src-tauri/permissions/autogenerated/config_probe.toml
++++ b/src-tauri/permissions/autogenerated/config_probe.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for R10 M5: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-config-probe"
+diff --git a/src-tauri/permissions/autogenerated/config_save.toml b/src-tauri/permissions/autogenerated/config_save.toml
+index 81c7182..2e8f47d 100644
+--- a/src-tauri/permissions/autogenerated/config_save.toml
++++ b/src-tauri/permissions/autogenerated/config_save.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for R10 M5: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-config-save"
+diff --git a/src-tauri/permissions/autogenerated/conn_state.toml b/src-tauri/permissions/autogenerated/conn_state.toml
+index 00ee434..3cbdb0c 100644
+--- a/src-tauri/permissions/autogenerated/conn_state.toml
++++ b/src-tauri/permissions/autogenerated/conn_state.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for R10 M1: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-conn-state"
+diff --git a/src-tauri/permissions/autogenerated/fps_tier.toml b/src-tauri/permissions/autogenerated/fps_tier.toml
+index 8af9610..fe60aff 100644
+--- a/src-tauri/permissions/autogenerated/fps_tier.toml
++++ b/src-tauri/permissions/autogenerated/fps_tier.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for R10 M1: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-fps-tier"
+diff --git a/src-tauri/permissions/autogenerated/pair_cancel.toml b/src-tauri/permissions/autogenerated/pair_cancel.toml
+index d3af42a..ca852e2 100644
+--- a/src-tauri/permissions/autogenerated/pair_cancel.toml
++++ b/src-tauri/permissions/autogenerated/pair_cancel.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for R10 M5: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-pair-cancel"
+diff --git a/src-tauri/permissions/autogenerated/pair_poll.toml b/src-tauri/permissions/autogenerated/pair_poll.toml
+index cfa950e..39545f3 100644
+--- a/src-tauri/permissions/autogenerated/pair_poll.toml
++++ b/src-tauri/permissions/autogenerated/pair_poll.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for R10 M5: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-pair-poll"
+diff --git a/src-tauri/permissions/autogenerated/pair_start.toml b/src-tauri/permissions/autogenerated/pair_start.toml
+index 039913f..5463da8 100644
+--- a/src-tauri/permissions/autogenerated/pair_start.toml
++++ b/src-tauri/permissions/autogenerated/pair_start.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for R10 M5: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-pair-start"
+diff --git a/src-tauri/permissions/autogenerated/retry_conn.toml b/src-tauri/permissions/autogenerated/retry_conn.toml
+index 2daa654..c74950a 100644
+--- a/src-tauri/permissions/autogenerated/retry_conn.toml
++++ b/src-tauri/permissions/autogenerated/retry_conn.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for R10 M1: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-retry-conn"
+diff --git a/src-tauri/permissions/autogenerated/set_panel_mode.toml b/src-tauri/permissions/autogenerated/set_panel_mode.toml
+index 696bc06..f46c6e8 100644
+--- a/src-tauri/permissions/autogenerated/set_panel_mode.toml
++++ b/src-tauri/permissions/autogenerated/set_panel_mode.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for R10 P2-C: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-set-panel-mode"
+diff --git a/src-tauri/permissions/autogenerated/show_window.toml b/src-tauri/permissions/autogenerated/show_window.toml
+index 016e035..85f2f8f 100644
+--- a/src-tauri/permissions/autogenerated/show_window.toml
++++ b/src-tauri/permissions/autogenerated/show_window.toml
+@@ -1,6 +1,4 @@
+ # Automatically generated - DO NOT EDIT!
+-# (Hand-added for A6: `cargo build` does not regenerate app permissions —
+-#  only the Tauri CLI does — so new commands must ship their two entries here.)
+ 
+ [[permission]]
+ identifier = "allow-show-window"
+diff --git a/src-tauri/src/capture.rs b/src-tauri/src/capture.rs
+index d900bd5..ef1d2e2 100644
+--- a/src-tauri/src/capture.rs
++++ b/src-tauri/src/capture.rs
+@@ -12,7 +12,11 @@
+ //! does not embed P/Invoke, so AMSI leaves it alone (verified 2026-12-02).
+ //!
+ //! `capture_screen` / `read_foreground` are Windows-only: elsewhere they return
+-//! `Err("windows only")` so the page's screen layer stays unavailable.
++//! [`UNSUPPORTED`] so the page's screen layer stays unavailable. That is a
++//! *different* fact from "the fish is hidden from recordings": the window
++//! exclusion below is `SetWindowDisplayAffinity`, which has no macOS/Linux
++//! equivalent — so on those platforms the pet **is** captured by OBS /
++//! QuickTime. Both facts are in the message (H22).
+ 
+ use std::time::Duration;
+ 
+@@ -38,6 +42,17 @@ pub const DEFAULT_MAX_SIDE: u32 = 1280;
+ /// A single media-session query. The desktop page polls it every 5 s.
+ const SMTC_TIMEOUT: Duration = Duration::from_secs(10);
+ 
++/// Answer for every capture command on a non-Windows build (H22).
++///
++/// It names both halves of the situation on purpose: the screen layer is not
++/// implemented, *and* the shell window cannot be excluded from screen
++/// recordings there, because `WDA_EXCLUDEFROMCAPTURE` is a Windows 10 2004+
++/// call. A bare "windows only" left users recording their desktop with the fish
++/// in frame without knowing why.
++#[cfg(not(windows))]
++const UNSUPPORTED: &str =
++    "unsupported: screen capture is Windows-only on this platform, and the shell window cannot be excluded from screen recordings here (no WDA_EXCLUDEFROMCAPTURE); OBS/QuickTime will record the pet";
++
+ /// `WDA_EXCLUDEFROMCAPTURE` (winuser.h); `WDA_NONE` is 0.
+ #[cfg(windows)]
+ const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
+@@ -91,7 +106,7 @@ pub fn capture(window: &tauri::WebviewWindow, max_side: u32) -> Result<Value, St
+ /// Non-Windows: the screen layer stays unavailable, by contract.
+ #[cfg(not(windows))]
+ pub fn capture(_window: &tauri::WebviewWindow, _max_side: u32) -> Result<Value, String> {
+-    Err("windows only".to_string())
++    Err(UNSUPPORTED.to_string())
+ }
+ 
+ /// Headless self-test for the native path (used by the Windows acceptance
+@@ -130,7 +145,7 @@ pub fn self_test(path: &str) -> Result<(), String> {
+ 
+ #[cfg(not(windows))]
+ pub fn self_test(_path: &str) -> Result<(), String> {
+-    Err("windows only".to_string())
++    Err(UNSUPPORTED.to_string())
+ }
+ 
+ /// One-shot SMTC snapshot for the companion music state.
+@@ -150,7 +165,7 @@ pub fn foreground() -> Result<Value, String> {
+ 
+ #[cfg(not(windows))]
+ pub fn foreground() -> Result<Value, String> {
+-    Err("windows only".to_string())
++    Err(UNSUPPORTED.to_string())
+ }
+ 
+ /// Ask the compositor to leave the shell window out of every capture
+@@ -425,7 +440,7 @@ fn foreground_facts() -> Value {
+ 
+ #[cfg(not(windows))]
+ fn foreground_facts() -> Value {
+-    json!({ "ok": false, "error": "windows only" })
++    json!({ "ok": false, "error": UNSUPPORTED })
+ }
+ 
+ // ---------------------------------------------------------------------------
+@@ -463,7 +478,7 @@ fn run_ps(
+     _extra_args: &[String],
+     _timeout: Duration,
+ ) -> Result<Value, String> {
+-    Err("windows only".to_string())
++    Err(UNSUPPORTED.to_string())
+ }
+ 
+ #[cfg(windows)]
+diff --git a/src-tauri/src/conn.rs b/src-tauri/src/conn.rs
+index dc72df0..eb6ea23 100644
+--- a/src-tauri/src/conn.rs
++++ b/src-tauri/src/conn.rs
+@@ -810,8 +810,8 @@ mod tests {
+     /// closing the config page sent `presence:<hostId>` to `index.html`).
+     #[test]
+     fn presence_targets_resolve_to_stage_or_offline_stage() {
+-        let dir = std::env::temp_dir().join(format!("fatfish-conn-presence-{}", std::process::id()));
+-        std::fs::create_dir_all(&dir).expect("dir");
++        let temp = crate::testutil::TempDir::new("conn-presence");
++        let dir = temp.path().to_path_buf();
+         let grant = dir.join("token");
+         std::fs::write(&grant, "0123456789abcdef0123456789abcdef").expect("grant");
+         let presence_file = dir.join("presence.json");
+diff --git a/src-tauri/src/hosts.rs b/src-tauri/src/hosts.rs
+index f50c158..1dc0159 100644
+--- a/src-tauri/src/hosts.rs
++++ b/src-tauri/src/hosts.rs
+@@ -514,23 +514,29 @@ pub fn display_label(key: &str, raw: Option<&str>) -> String {
+ // config paths / io
+ // ---------------------------------------------------------------------------
+ 
++/// A `hosts.json` sitting next to the executable is a portable build: it wins
++/// over the per-user file, which is how the shell has always found one.
++fn portable_config() -> Option<PathBuf> {
++    let exe = std::env::current_exe().ok()?;
++    let path = exe.parent()?.join(CONFIG_NAME);
++    path.is_file().then_some(path)
++}
++
+ /// The editable config path.
+ ///
+ /// Same search order as [`find_config`], but it returns a path even when the
+-/// file does not exist yet — the "打开连接配置" action creates it.
++/// file does not exist yet — the "打开连接配置" action creates it there.
++///
++/// The per-user location comes from [`crate::paths::config_dir`]: `%APPDATA%`
++/// on Windows, `$XDG_CONFIG_HOME` (or `~/.config`) elsewhere (H24).
+ pub fn config_path() -> PathBuf {
+     if let Some(raw) = env_override("FATFISH_HOSTS_FILE") {
+         return expand_path(&raw);
+     }
+-    if let Ok(appdata) = std::env::var("APPDATA") {
+-        return Path::new(&appdata).join(CONFIG_DIR).join(CONFIG_NAME);
++    if let Some(portable) = portable_config() {
++        return portable;
+     }
+-    if let Ok(exe) = std::env::current_exe() {
+-        if let Some(dir) = exe.parent() {
+-            return dir.join(CONFIG_NAME);
+-        }
+-    }
+-    PathBuf::from(CONFIG_NAME)
++    crate::paths::config_dir(CONFIG_DIR).join(CONFIG_NAME)
+ }
+ 
+ /// Create the config (and its directory) from [`DEFAULT_CONFIG`] when missing.
+@@ -576,21 +582,11 @@ pub fn find_config() -> Option<PathBuf> {
+             path.display()
+         ));
+     }
+-    if let Ok(appdata) = std::env::var("APPDATA") {
+-        let path = Path::new(&appdata).join(CONFIG_DIR).join(CONFIG_NAME);
+-        if path.is_file() {
+-            return Some(path);
+-        }
+-    }
+-    if let Ok(exe) = std::env::current_exe() {
+-        if let Some(dir) = exe.parent() {
+-            let path = dir.join(CONFIG_NAME);
+-            if path.is_file() {
+-                return Some(path);
+-            }
+-        }
++    let path = crate::paths::config_dir(CONFIG_DIR).join(CONFIG_NAME);
++    if path.is_file() {
++        return Some(path);
+     }
+-    None
++    portable_config()
+ }
+ 
+ /// A config file decoded into text.
+@@ -927,8 +923,8 @@ mod tests {
+ 
+     #[test]
+     fn read_text_reports_encodings() {
+-        let dir = std::env::temp_dir().join(format!("fatfish-hosts-{}", std::process::id()));
+-        std::fs::create_dir_all(&dir).expect("dir");
++        let temp = crate::testutil::TempDir::new("hosts");
++        let dir = temp.path().to_path_buf();
+ 
+         let utf8 = dir.join("utf8.json");
+         std::fs::write(&utf8, "{\"activeHost\":\"selfcheck\",\"hosts\":{}}").expect("write");
+@@ -971,8 +967,8 @@ mod tests {
+ 
+     #[test]
+     fn atomic_write_backs_up_verifies_and_preserves_extra_keys() {
+-        let dir = std::env::temp_dir().join(format!("fatfish-write-{}", std::process::id()));
+-        std::fs::create_dir_all(&dir).expect("dir");
++        let temp = crate::testutil::TempDir::new("write");
++        let dir = temp.path().to_path_buf();
+         let path = dir.join("hosts.json");
+         std::fs::write(&path, r#"{"$comment":"keep me","activeHost":"a","hosts":{}}"#)
+             .expect("seed");
+@@ -1016,8 +1012,8 @@ mod tests {
+     /// label alone, and the write-back must keep the file clean and BOM-free.
+     #[test]
+     fn repair_labels_fixes_the_four_pua_labels_and_keeps_clean_labels() {
+-        let dir = std::env::temp_dir().join(format!("fatfish-repair-{}", std::process::id()));
+-        std::fs::create_dir_all(&dir).expect("dir");
++        let temp = crate::testutil::TempDir::new("repair");
++        let dir = temp.path().to_path_buf();
+         let path = dir.join("hosts.json");
+ 
+         // (key, on-disk mojibake, expected repair) — the exact bytes from the
+diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
+index a18d39a..7eca7de 100644
+--- a/src-tauri/src/main.rs
++++ b/src-tauri/src/main.rs
+@@ -27,12 +27,15 @@ mod conn;
+ mod guards;
+ mod hit;
+ mod hosts;
++mod paths;
+ mod platform;
+ mod presence;
+ mod probe;
+ mod single_instance;
+ mod stage;
+ mod tray;
++#[cfg(test)]
++mod testutil;
+ 
+ use std::io::Write;
+ use std::sync::atomic::{AtomicU64, Ordering};
+@@ -711,6 +714,12 @@ fn get_stage_state(
+ ) -> Result<Value, String> {
+     ensure_trusted(&window, &state, "get_stage_state")?;
+     let snapshot = state.stage.snapshot();
++    // H2: the page derives its per-screen scale cap from the work area, so the
++    // shell hands over the physical rect plus the factor that turns it into CSS
++    // px. `maxScale` is the shell's own view of the same derivation (evidence).
++    let scale_factor = window.scale_factor().unwrap_or(1.0);
++    let work = current_work_area(&window);
++    let work_css_h = work.map(|rect| rect.h / scale_factor).unwrap_or(0.0);
+     Ok(json!({
+         "x": snapshot.x,
+         "y": snapshot.y,
+@@ -720,6 +729,11 @@ fn get_stage_state(
+         "monitorName": snapshot.monitor_name,
+         "dpi": snapshot.dpi,
+         "version": snapshot.version,
++        "scaleFactor": scale_factor,
++        "workArea": work.map(|rect| json!({
++            "x": rect.x, "y": rect.y, "width": rect.w, "height": rect.h,
++        })),
++        "maxScale": stage::stage_max_scale_for_work(work_css_h),
+         // R10 P2-C / P3-B
+         "panelOpen": match state.panel.lock() {
+             Ok(panel) => panel.open,
+@@ -1734,6 +1748,10 @@ fn window_state_json(window: &WebviewWindow, state: &ShellState) -> Value {
+         "width": size.map(|size| size.width),
+         "height": size.map(|size| size.height),
+         "scaleFactor": scale,
++        // H2: the page re-derives its scale cap from this every poll.
++        "workArea": current_work_area(window).map(|rect| json!({
++            "x": rect.x, "y": rect.y, "width": rect.w, "height": rect.h,
++        })),
+         "visible": state.hit.visible.load(Ordering::Acquire),
+         "ignoreCursorEvents": state.hit.applied_ignore.load(Ordering::Acquire) == 1,
+         "inside": state.hit.inside.load(Ordering::Acquire),
+@@ -2963,21 +2981,55 @@ fn select_monitor(window: &WebviewWindow, wanted: Option<&str>) -> (Rect, Option
+             (rect, monitor.name().cloned(), monitor.scale_factor())
+         }
+         None => {
+-            log("monitor: none reported; using 1920x1080 at 100%");
+-            (
+-                Rect {
+-                    x: 0.0,
+-                    y: 0.0,
+-                    w: 1920.0,
+-                    h: 1080.0,
+-                },
+-                None,
+-                1.0,
+-            )
++            // H8: never invent a screen. The old 1920x1080-at-(0,0) fallback put
++            // a fresh window mostly off-screen on a 720p device (and on any box
++            // whose virtual-display driver reports no monitors). Keep the
++            // window's current rect, grown to at least 800x600 CSS px.
++            let scale = window.scale_factor().unwrap_or(1.0);
++            let current = match (window.outer_position(), window.outer_size()) {
++                (Ok(position), Ok(size)) if size.width > 0 && size.height > 0 => Some(Rect {
++                    x: position.x as f64,
++                    y: position.y as f64,
++                    w: size.width as f64,
++                    h: size.height as f64,
++                }),
++                _ => None,
++            };
++            let fallback = no_monitor_work_area(current, scale);
++            log(&format!(
++                "monitor: none reported; keeping the current rect ({}x{} at {:.0},{:.0}, min 800x600 CSS, scale={scale:.2})",
++                fallback.w, fallback.h, fallback.x, fallback.y
++            ));
++            (fallback, None, scale)
+         }
+     }
+ }
+ 
++/// H8: the work area to use when the platform reports no monitor at all.
++///
++/// The window's current rect is the only honest geometry left; it is grown to
++/// at least 800x600 CSS px so a first-run 640x800 window still lands fully on
++/// a small virtual desktop instead of at an invented 1920x1080 origin.
++fn no_monitor_work_area(current: Option<Rect>, scale: f64) -> Rect {
++    let factor = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
++    let min_w = 800.0 * factor;
++    let min_h = 600.0 * factor;
++    match current {
++        Some(rect) if rect.w > 0.0 && rect.h > 0.0 => Rect {
++            x: rect.x,
++            y: rect.y,
++            w: rect.w.max(min_w),
++            h: rect.h.max(min_h),
++        },
++        _ => Rect {
++            x: 0.0,
++            y: 0.0,
++            w: min_w,
++            h: min_h,
++        },
++    }
++}
++
+ fn monitor_list(window: &WebviewWindow) -> Vec<Value> {
+     window
+         .available_monitors()
+@@ -3507,6 +3559,21 @@ fn setup(
+ // main
+ // ---------------------------------------------------------------------------
+ 
++/// Why the shell refuses to start in Windows session 0 (H23).
++///
++/// The check itself is Windows-only (`session_id()` is always `None` elsewhere),
++/// but the sentence used to talk about "Session 0 / Session 1" unconditionally:
++/// on macOS/Linux that sent whoever read the log looking for a Windows concept
++/// that does not exist there. Keep the Windows text (it names the exact fix) and
++/// describe the same condition platform-neutrally everywhere else.
++fn session_zero_message() -> &'static str {
++    if cfg!(windows) {
++        "FATAL session=0（SSH/服务会话）没有交互桌面，WebView2 无法创建窗口；请从桌面或 DSH-Interactive（Session 1）启动"
++    } else {
++        "FATAL no interactive desktop: this shell needs a logged-in graphical session to create its window (Windows calls this session 0; other platforms simply have no desktop attached over this channel)"
++    }
++}
++
+ fn install_panic_hook() {
+     std::panic::set_hook(Box::new(|info| {
+         let location = info
+@@ -3570,9 +3637,7 @@ fn main() {
+     // `--capture-test` returned above: it is headless and never creates a
+     // WebView2 controller, so Session 0 is fine for it (and useful over SSH).
+     if session == Some(0) {
+-        log_now(
+-            "FATAL session=0（SSH/服务会话）没有交互桌面，WebView2 无法创建窗口；请从桌面或 DSH-Interactive（Session 1）启动",
+-        );
++        log_now(session_zero_message());
+         std::process::exit(2);
+     }
+ 
+@@ -3671,6 +3736,19 @@ fn main() {
+ mod tests {
+     use super::*;
+ 
++    /// H23: the session-0 advice must match the platform that can hit it.
++    #[test]
++    fn session_zero_message_is_platform_appropriate() {
++        let message = session_zero_message();
++        if cfg!(windows) {
++            assert!(message.contains("session=0"), "{message}");
++            assert!(message.contains("Session 1"), "the Windows fix must be named: {message}");
++        } else {
++            assert!(!message.contains("Session"), "POSIX has no sessions: {message}");
++            assert!(message.contains("graphical session"), "{message}");
++        }
++    }
++
+     /// Real-machine M1-3 FAIL (2026-12-03): the panel was built from an
+     /// `about:blank` base, became `about:%2Foffline.html`, and WebView2 landed on
+     /// the bundled root page instead of the offline panel.
+@@ -3782,6 +3860,40 @@ mod tests {
+         assert!(rect.y >= -rect.h + 64.0, "{rect:?}");
+     }
+ 
++    /// H8: no monitor reported (RDP / a broken virtual-display driver) must not
++    /// invent a 1920x1080 screen; the current rect is kept and only grown.
++    #[test]
++    fn no_monitor_fallback_keeps_the_current_rect() {
++        let current = Rect {
++            x: 120.0,
++            y: 80.0,
++            w: 960.0,
++            h: 1200.0,
++        };
++        let area = no_monitor_work_area(Some(current), 1.5);
++        assert_eq!((area.x, area.y), (120.0, 80.0), "origin kept");
++        // 800 CSS wide at 150 % is 1200 physical, so the narrower window grows.
++        assert_eq!((area.w, area.h), (1200.0, 1200.0), "a 640x800 CSS window stays inside");
++
++        // A tiny window grows to the 800x600 CSS minimum (physicalised).
++        let small = Rect {
++            x: 10.0,
++            y: 20.0,
++            w: 320.0,
++            h: 240.0,
++        };
++        let area = no_monitor_work_area(Some(small), 2.0);
++        assert_eq!((area.w, area.h), (1600.0, 1200.0));
++        assert_eq!((area.x, area.y), (10.0, 20.0));
++
++        // No rect at all: origin-anchored 800x600 CSS, never off-screen.
++        let area = no_monitor_work_area(None, 1.0);
++        assert_eq!((area.x, area.y, area.w, area.h), (0.0, 0.0, 800.0, 600.0));
++        // A broken scale factor must not produce a NaN work area.
++        let area = no_monitor_work_area(None, f64::NAN);
++        assert_eq!((area.w, area.h), (800.0, 600.0));
++    }
++
+     #[test]
+     fn bundled_page_keeps_a_real_base() {
+         let real = tauri::Url::parse(bundled_origin()).expect("origin");
+diff --git a/src-tauri/src/paths.rs b/src-tauri/src/paths.rs
+new file mode 100644
+index 0000000..0557637
+--- /dev/null
++++ b/src-tauri/src/paths.rs
+@@ -0,0 +1,233 @@
++//! Per-platform config / state directories (device audit H21 + H24).
++//!
++//! Two kinds of location, because they have different owners:
++//!
++//! | kind   | Windows                  | macOS / Linux                            | files |
++//! |--------|--------------------------|------------------------------------------|-------|
++//! | config | %APPDATA%\fatfish-shell  | $XDG_CONFIG_HOME/fatfish-shell or ~/.config/fatfish-shell | hosts.json, stage-state.json |
++//! | state  | %LOCALAPPDATA%\dsh       | $XDG_STATE_HOME/dsh or ~/.local/state/dsh | fatfish-presence.json |
++//!
++//! fatfish-presence.json is a **state** file whose owner is the host plugin, not
++//! the shell: plugin/bridge/presence.js writes it. Both sides must agree or the
++//! shell can never discover a local DSH, so this module and that function share
++//! one rule (Windows %LOCALAPPDATA%, everything else XDG).
++//!
++//! Two rules used to disagree with that:
++//!   * the shell wrote window state into <temp>/fatfish-shell off Windows, so
++//!     every restart forgot the position and the OS emptied it eventually;
++//!   * macOS read ~/.local/state/dsh while the plugin wrote
++//!     ~/Library/Application Support/dsh, so discovery silently never worked.
++//!
++//! Every layout is produced by a pure *_with core that takes the environment
++//! lookup as a parameter, so all three platforms can be asserted from any host.
++//! The cores join with the **target** platform's separator (a Windows test must
++//! be able to expect /home/u/.config/...), never with the host's.
++
++use std::path::PathBuf;
++
++/// Read one environment variable, treating "unset" and "empty" the same.
++fn env(name: &str) -> Option<String> {
++    std::env::var(name)
++        .ok()
++        .map(|value| value.trim().to_string())
++        .filter(|value| !value.is_empty())
++}
++
++/// Last resort when neither the platform directory nor a home directory is
++/// known (service accounts, containers with an empty environment). A temp path
++/// is writable and deterministic; discovery between the plugin and the shell
++/// cannot work in such an environment anyway and reports "missing".
++fn fallback(sub: &str) -> PathBuf {
++    std::env::temp_dir().join(sub)
++}
++
++/// base + sep + child, without doubling separators.
++fn join_into(base: &str, sep: char, child: &str) -> String {
++    let trimmed = base.trim_end_matches(&['/', '\\'][..]);
++    if trimmed.is_empty() {
++        child.to_string()
++    } else {
++        format!("{trimmed}{sep}{child}")
++    }
++}
++
++/// Config directory: hosts.json and stage-state.json.
++pub fn config_dir(sub: &str) -> PathBuf {
++    config_dir_with(cfg!(windows), &env, sub)
++}
++
++/// Local state directory: the presence heartbeat shared with the host plugin.
++pub fn local_state_dir(sub: &str) -> PathBuf {
++    local_state_dir_with(cfg!(windows), &env, sub)
++}
++
++/// Pure core of config_dir.
++pub fn config_dir_with(windows: bool, env: &dyn Fn(&str) -> Option<String>, sub: &str) -> PathBuf {
++    if windows {
++        if let Some(appdata) = env("APPDATA") {
++            return PathBuf::from(join_into(&appdata, '\\', sub));
++        }
++        if let Some(profile) = env("USERPROFILE") {
++            let roaming = join_into(&profile, '\\', "AppData\\Roaming");
++            return PathBuf::from(join_into(&roaming, '\\', sub));
++        }
++        return fallback(sub);
++    }
++    // XDG only accepts an absolute path; a relative value is a misconfiguration.
++    if let Some(xdg) = env("XDG_CONFIG_HOME").filter(|value| value.starts_with('/')) {
++        return PathBuf::from(join_into(&xdg, '/', sub));
++    }
++    if let Some(home) = env("HOME") {
++        return PathBuf::from(join_into(&join_into(&home, '/', ".config"), '/', sub));
++    }
++    fallback(sub)
++}
++
++/// Pure core of local_state_dir.
++pub fn local_state_dir_with(windows: bool, env: &dyn Fn(&str) -> Option<String>, sub: &str) -> PathBuf {
++    if windows {
++        if let Some(local) = env("LOCALAPPDATA") {
++            return PathBuf::from(join_into(&local, '\\', sub));
++        }
++        if let Some(profile) = env("USERPROFILE") {
++            let local = join_into(&profile, '\\', "AppData\\Local");
++            return PathBuf::from(join_into(&local, '\\', sub));
++        }
++        return fallback(sub);
++    }
++    if let Some(xdg) = env("XDG_STATE_HOME").filter(|value| value.starts_with('/')) {
++        return PathBuf::from(join_into(&xdg, '/', sub));
++    }
++    if let Some(home) = env("HOME") {
++        return PathBuf::from(join_into(
++            &join_into(&join_into(&home, '/', ".local"), '/', "state"),
++            '/',
++            sub,
++        ));
++    }
++    fallback(sub)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn lookup(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
++        move |name| {
++            pairs
++                .iter()
++                .find(|(key, _)| *key == name)
++                .map(|(_, value)| (*value).to_string())
++        }
++    }
++
++    const WINDOWS_ENV: &[(&str, &str)] = &[
++        ("APPDATA", "C:\\Users\\luo\\AppData\\Roaming"),
++        ("LOCALAPPDATA", "C:\\Users\\luo\\AppData\\Local"),
++    ];
++
++    #[test]
++    fn windows_keeps_the_documented_folders() {
++        let env = lookup(WINDOWS_ENV);
++        assert_eq!(
++            config_dir_with(true, &env, "fatfish-shell").display().to_string(),
++            "C:\\Users\\luo\\AppData\\Roaming\\fatfish-shell"
++        );
++        assert_eq!(
++            local_state_dir_with(true, &env, "dsh").display().to_string(),
++            "C:\\Users\\luo\\AppData\\Local\\dsh"
++        );
++    }
++
++    #[test]
++    fn windows_falls_back_to_the_user_profile() {
++        let env = lookup(&[("USERPROFILE", "D:\\home\\luo")]);
++        assert_eq!(
++            config_dir_with(true, &env, "fatfish-shell").display().to_string(),
++            "D:\\home\\luo\\AppData\\Roaming\\fatfish-shell"
++        );
++        assert_eq!(
++            local_state_dir_with(true, &env, "dsh").display().to_string(),
++            "D:\\home\\luo\\AppData\\Local\\dsh"
++        );
++    }
++
++    #[test]
++    fn posix_uses_xdg_first_then_the_home_fallback() {
++        let xdg = lookup(&[
++            ("XDG_CONFIG_HOME", "/var/config"),
++            ("XDG_STATE_HOME", "/var/state"),
++            ("HOME", "/home/user"),
++        ]);
++        assert_eq!(
++            config_dir_with(false, &xdg, "fatfish-shell").display().to_string(),
++            "/var/config/fatfish-shell"
++        );
++        assert_eq!(
++            local_state_dir_with(false, &xdg, "dsh").display().to_string(),
++            "/var/state/dsh"
++        );
++
++        let home_only = lookup(&[("HOME", "/home/user")]);
++        assert_eq!(
++            config_dir_with(false, &home_only, "fatfish-shell").display().to_string(),
++            "/home/user/.config/fatfish-shell"
++        );
++        assert_eq!(
++            local_state_dir_with(false, &home_only, "dsh").display().to_string(),
++            "/home/user/.local/state/dsh"
++        );
++    }
++
++    #[test]
++    fn posix_layouts_never_use_the_host_separator() {
++        // plugin/bridge/presence.js asserts POSIX paths on every platform, so
++        // this core must not inherit the host separator either.
++        let env = lookup(&[("HOME", "/home/user")]);
++        let rendered = local_state_dir_with(false, &env, "dsh").display().to_string();
++        assert!(!rendered.contains('\\'), "backslash in a POSIX path: {rendered}");
++        assert!(rendered.starts_with("/home/user/"), "wrong shape: {rendered}");
++    }
++
++    #[test]
++    fn relative_or_empty_xdg_values_are_ignored() {
++        let env = lookup(&[
++            ("XDG_CONFIG_HOME", "relative/config"),
++            ("XDG_STATE_HOME", ""),
++            ("HOME", "/home/user"),
++        ]);
++        assert_eq!(
++            config_dir_with(false, &env, "fatfish-shell").display().to_string(),
++            "/home/user/.config/fatfish-shell"
++        );
++        assert_eq!(
++            local_state_dir_with(false, &env, "dsh").display().to_string(),
++            "/home/user/.local/state/dsh"
++        );
++    }
++
++    #[test]
++    fn macos_shares_the_linux_rule_which_is_what_the_plugin_writes() {
++        // H21 fix option 1: one XDG rule for every non-Windows target, so the
++        // shell and plugin/bridge/presence.js cannot disagree on a Mac.
++        let env = lookup(&[("HOME", "/Users/user")]);
++        assert_eq!(
++            local_state_dir_with(false, &env, "dsh").display().to_string(),
++            "/Users/user/.local/state/dsh"
++        );
++    }
++
++    #[test]
++    fn trailing_separators_are_not_doubled() {
++        let posix = lookup(&[("XDG_CONFIG_HOME", "/var/config/"), ("HOME", "/home/user/")]);
++        assert_eq!(
++            config_dir_with(false, &posix, "fatfish-shell").display().to_string(),
++            "/var/config/fatfish-shell"
++        );
++        let win = lookup(&[("APPDATA", "C:\\Users\\luo\\AppData\\Roaming\\")]);
++        assert_eq!(
++            config_dir_with(true, &win, "fatfish-shell").display().to_string(),
++            "C:\\Users\\luo\\AppData\\Roaming\\fatfish-shell"
++        );
++    }
++}
+diff --git a/src-tauri/src/presence.rs b/src-tauri/src/presence.rs
+index 48eba6f..06e3176 100644
+--- a/src-tauri/src/presence.rs
++++ b/src-tauri/src/presence.rs
+@@ -32,7 +32,7 @@ pub const DEFAULT_HEARTBEAT_MS: u64 = 2000;
+ pub const FRESH_CAP_MS: u64 = 10_000;
+ /// `hostId` used in the active-host key when the file has none.
+ pub const DEFAULT_HOST_ID: &str = "local";
+-/// Directory name under `%LOCALAPPDATA%` / `$XDG_STATE_HOME`.
++/// Directory name under `%LOCALAPPDATA%` / `$XDG_STATE_HOME` (see `paths`).
+ const DIR: &str = "dsh";
+ /// File name the host plugin writes.
+ const FILE: &str = "fatfish-presence.json";
+@@ -136,41 +136,19 @@ pub fn now_ms() -> u64 {
+         .unwrap_or(0)
+ }
+ 
+-/// Default presence path (CONTRACTS §1).
++/// Default presence path (CONTRACTS §1): `<local state>/dsh/fatfish-presence.json`.
+ ///
+ /// - Windows: `%LOCALAPPDATA%\dsh\fatfish-presence.json`
+ /// - Linux/macOS: `$XDG_STATE_HOME/dsh/fatfish-presence.json`, else
+ ///   `~/.local/state/dsh/fatfish-presence.json`
++///
++/// The rule is shared with `plugin/bridge/presence.js` through [`crate::paths`]:
++/// a private copy is how macOS ended up reading Apple's directory while the
++/// plugin wrote XDG, i.e. discovery that could never succeed (H21). The old
++/// final fallback returned the bare relative file name; an unwritable CWD is not
++/// a useful place for a heartbeat.
+ pub fn default_path() -> PathBuf {
+-    #[cfg(windows)]
+-    {
+-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+-            return PathBuf::from(local).join(DIR).join(FILE);
+-        }
+-        if let Some(profile) = std::env::var_os("USERPROFILE") {
+-            return PathBuf::from(profile)
+-                .join("AppData")
+-                .join("Local")
+-                .join(DIR)
+-                .join(FILE);
+-        }
+-    }
+-    #[cfg(not(windows))]
+-    {
+-        if let Some(state) = std::env::var_os("XDG_STATE_HOME") {
+-            if !state.is_empty() {
+-                return PathBuf::from(state).join(DIR).join(FILE);
+-            }
+-        }
+-        if let Some(home) = std::env::var_os("HOME") {
+-            return PathBuf::from(home)
+-                .join(".local")
+-                .join("state")
+-                .join(DIR)
+-                .join(FILE);
+-        }
+-    }
+-    PathBuf::from(FILE)
++    crate::paths::local_state_dir(DIR).join(FILE)
+ }
+ 
+ /// Read and classify the default presence file.
+@@ -325,8 +303,8 @@ mod tests {
+ 
+     #[test]
+     fn stale_presence_is_not_fresh() {
+-        let dir = std::env::temp_dir().join(format!("fatfish-presence-test-{}", std::process::id()));
+-        std::fs::create_dir_all(&dir).expect("dir");
++        let temp = crate::testutil::TempDir::new("presence-test");
++        let dir = temp.path().to_path_buf();
+         let path = dir.join(FILE);
+         std::fs::write(
+             &path,
+@@ -359,8 +337,8 @@ mod tests {
+ 
+     #[test]
+     fn missing_and_broken_are_states_not_errors() {
+-        let dir = std::env::temp_dir().join(format!("fatfish-presence-miss-{}", std::process::id()));
+-        std::fs::create_dir_all(&dir).expect("dir");
++        let temp = crate::testutil::TempDir::new("presence-miss");
++        let dir = temp.path().to_path_buf();
+         let missing = dir.join("nope.json");
+         assert!(matches!(load(&missing), Load::Missing { .. }));
+ 
+@@ -375,8 +353,8 @@ mod tests {
+ 
+     #[test]
+     fn read_grant_rejects_placeholders_and_short_files() {
+-        let dir = std::env::temp_dir().join(format!("fatfish-grant-{}", std::process::id()));
+-        std::fs::create_dir_all(&dir).expect("dir");
++        let temp = crate::testutil::TempDir::new("grant");
++        let dir = temp.path().to_path_buf();
+         let short = dir.join("short");
+         std::fs::write(&short, "<token>").expect("write");
+         assert!(read_grant(&short).is_none());
+diff --git a/src-tauri/src/stage.rs b/src-tauri/src/stage.rs
+index f91ba21..26d53df 100644
+--- a/src-tauri/src/stage.rs
++++ b/src-tauri/src/stage.rs
+@@ -1,14 +1,21 @@
+ //! Stage state: the window's last rectangle plus the model scale.
+ //!
+-//! Persisted at `%APPDATA%\fatfish-shell\stage-state.json` on Windows and in
+-//! the temp directory elsewhere (so the logic can be exercised without a
+-//! Windows profile). Writes are debounced (800 ms of quiet, WBS §2.4) and
+-//! atomic: serialize to `<file>.tmp`, `sync_all`, then rename over the target,
++//! Persisted at `%APPDATA%\fatfish-shell\stage-state.json` on Windows and under
++//! `$XDG_CONFIG_HOME/fatfish-shell` (or `~/.config/fatfish-shell`) elsewhere —
++//! one rule for every platform, in [`crate::paths`].
++//!
++//! Writes are debounced (800 ms of quiet, WBS §2.4) and atomic: serialize to
++//! `<file>.tmp`, `sync_all`, then rename over the target,
+ //! which is what makes a crash mid-save leave either the old or the new file
+ //! and never a truncated one.
+ //!
+ //! The file is the shell's truth, not the page's: the desktop page reads it
+ //! once through `get_stage_state` and never owns it (WBS §2.2).
++//!
++//! H9: `monitorName` / `dpi` in this file are **last observed values**, not
++//! settings. `select_monitor` resolves the monitor by name, then falls back to
++//! the primary one, and `note_dpi` rewrites the DPI on every start — so a
++//! different screen, a different port or a different scaling corrects itself.
+ 
+ use std::fs::{self, File};
+ use std::io::Write;
+@@ -21,28 +28,35 @@ use fatfish_core::state::{clamp_state, default_state, ConnState, StageState};
+ 
+ /// Quiet period before a pending change is written (WBS §2.4: debounce 800 ms).
+ pub const DEBOUNCE: Duration = Duration::from_millis(800);
++
++// H1/H2/H4: the geometry contract lives in `fatfish_core::state` (one Rust
++// copy, mirrored by `plugin/shared/protocol.js`). Re-exported here because
++// every shell call site already spells them `stage::…`.
++pub use fatfish_core::state::{
++    stage_max_scale_for_work, STAGE_BASE_HEIGHT_CSS, STAGE_BASE_WIDTH_CSS, STAGE_MIN_VISIBLE,
++    STAGE_SCALE_MAX, STAGE_SCALE_MIN,
++};
++
+ /// How much of the window must stay inside the work area after a clamp.
+-pub const MIN_VISIBLE: f64 = 64.0;
+-/// First-run window size in CSS px (model default box, WBS §2.1).
+-/// `default_state` returns CSS px; physicalising is A2's job.
+-pub const DEFAULT_WIDTH_CSS: f64 = 640.0;
+-pub const DEFAULT_HEIGHT_CSS: f64 = 800.0;
++pub const MIN_VISIBLE: f64 = STAGE_MIN_VISIBLE;
++/// First-run window size in CSS px (model default box, WBS §2.1). This is the
++/// *page's* base box: `default_state` returns CSS px, physicalising is A2's job.
++pub const DEFAULT_WIDTH_CSS: f64 = STAGE_BASE_WIDTH_CSS;
++pub const DEFAULT_HEIGHT_CSS: f64 = STAGE_BASE_HEIGHT_CSS;
+ /// Stage scale limits (WBS §2.2 `set_stage_scale`).
+-pub const SCALE_MIN: f64 = 0.6;
+-pub const SCALE_MAX: f64 = 1.8;
++pub const SCALE_MIN: f64 = STAGE_SCALE_MIN;
++pub const SCALE_MAX: f64 = STAGE_SCALE_MAX;
+ pub const STATE_VERSION: u32 = 1;
+ 
+ const STATE_FILE: &str = "stage-state.json";
+ 
+-/// `%APPDATA%\fatfish-shell` on Windows, `<temp>/fatfish-shell` elsewhere.
++/// `%APPDATA%\fatfish-shell` on Windows, `$XDG_CONFIG_HOME/fatfish-shell` (or
++/// `~/.config/fatfish-shell`) elsewhere.
++///
++/// The temp-directory fallback this replaced lost the window position on every
++/// restart off Windows — and the OS empties that directory (H24).
+ pub fn state_dir() -> PathBuf {
+-    #[cfg(windows)]
+-    {
+-        if let Some(appdata) = std::env::var_os("APPDATA") {
+-            return PathBuf::from(appdata).join("fatfish-shell");
+-        }
+-    }
+-    std::env::temp_dir().join("fatfish-shell")
++    crate::paths::config_dir("fatfish-shell")
+ }
+ 
+ pub fn state_path() -> PathBuf {
+@@ -50,6 +64,12 @@ pub fn state_path() -> PathBuf {
+ }
+ 
+ /// Clamp/normalise the model scale; NaN falls back to 1.0.
++///
++/// H2/H10: the shell only *folds* into the hard 0.6–1.8 band; the page derives
++/// a tighter per-screen cap from the work area (`stage_max_scale_for_work`) and
++/// is the only writer of the size. The shell never measures the model and never
++/// rounds CSS sizes itself — `fit_window` takes the page's CSS box, multiplies
++/// by the monitor scale factor and rounds once.
+ pub fn fold_scale(scale: f64) -> f64 {
+     if scale.is_finite() {
+         scale.clamp(SCALE_MIN, SCALE_MAX)
+diff --git a/src-tauri/src/testutil.rs b/src-tauri/src/testutil.rs
+new file mode 100644
+index 0000000..fc5edd0
+--- /dev/null
++++ b/src-tauri/src/testutil.rs
+@@ -0,0 +1,81 @@
++//! `cfg(test)` helpers shared by the shell's unit tests.
++
++use std::fs;
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::time::{SystemTime, UNIX_EPOCH};
++
++static SEQ: AtomicU64 = AtomicU64::new(0);
++
++/// A unique, freshly created scratch directory for one test.
++///
++/// Two problems with the plain `temp_dir()/fatfish-<name>-<pid>` pattern this
++/// replaces:
++///
++///  1. Windows recycles pids and the old tests never removed their directory, so
++///     a re-run could land on a leftover owned by another account
++///     (`create_dir_all` -> "access denied"). Every suite run now gets a
++///     nanosecond + counter suffix and the guard removes the directory.
++///  2. A sandboxed CI/dev session may deny *directory* creation under `%TEMP%`
++///     while file writes still work — which is why `cargo test` was red on this
++///     machine with `os error 5` for every test that made a temp directory. The
++///     scratch root is therefore the build tree (`target/test-tmp`), which is
++///     writable wherever `cargo build` works, with `%TEMP%` as a fallback.
++pub struct TempDir {
++    path: PathBuf,
++}
++
++fn scratch_root() -> PathBuf {
++    let candidate = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
++        .join("target")
++        .join("test-tmp");
++    if fs::create_dir_all(&candidate).is_ok() {
++        return candidate;
++    }
++    std::env::temp_dir()
++}
++
++impl TempDir {
++    pub fn new(tag: &str) -> TempDir {
++        let stamp = SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .map(|value| value.as_nanos())
++            .unwrap_or(0);
++        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
++        let path = scratch_root().join(format!(
++            "fatfish-{tag}-{}-{stamp}-{seq}",
++            std::process::id()
++        ));
++        fs::create_dir_all(&path).unwrap_or_else(|error| panic!("temp dir {}: {error}", path.display()));
++        TempDir { path }
++    }
++
++    pub fn path(&self) -> &Path {
++        &self.path
++    }
++
++    pub fn join(&self, name: &str) -> PathBuf {
++        self.path.join(name)
++    }
++}
++
++impl Drop for TempDir {
++    fn drop(&mut self) {
++        let _ = fs::remove_dir_all(&self.path);
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn temp_dirs_are_unique_and_writable() {
++        let a = TempDir::new("selftest");
++        let b = TempDir::new("selftest");
++        assert_ne!(a.path(), b.path());
++        let file = a.join("x.txt");
++        fs::write(&file, b"ok").expect("write");
++        assert_eq!(fs::read_to_string(&file).expect("read"), "ok");
++    }
++}
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index 610317b..329d291 100644
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -12,8 +12,8 @@
+       {
+         "label": "main",
+         "title": "FatFish",
+-        "width": 720,
+-        "height": 900,
++        "width": 640,
++        "height": 800,
+         "resizable": false,
+         "decorations": false,
+         "transparent": true,
+diff --git a/tools/build.ps1 b/tools/build.ps1
+index b127c3c..68d93d9 100644
+--- a/tools/build.ps1
++++ b/tools/build.ps1
+@@ -2,7 +2,9 @@ param(
+   [switch]$Check,      # cargo check only (never touches the exe)
+   [switch]$Portable,   # build release + assemble a portable folder
+   [switch]$Bundle,     # npx tauri build (NSIS installer)
+-  [switch]$Force       # stop a running fatfish-shell before rebuilding
++  [switch]$Force,      # stop a running fatfish-shell before rebuilding
++  # Checkout root; defaults to the repo this script lives in (never a hard-coded machine path).
++  [string]$Root = (Split-Path -Parent $PSScriptRoot)
+ )
+ $ErrorActionPreference = 'Stop'
+ # Builds are fine from a service session; only *running* the GUI is not.
+@@ -10,7 +12,7 @@ if ((Get-Process -Id $PID).SessionId -eq 0) {
+   Write-Output 'note: session 0 - build only, do not launch the exe here'
+ }
+ 
+-$root = 'C:\dsh\workspace\fatfish-tauri'
++$root = $Root
+ $vcvars = 'C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat'
+ if (-not (Test-Path $vcvars)) { throw "missing vcvars: $vcvars" }
+ 
+diff --git a/tools/chat-e2e.ps1 b/tools/chat-e2e.ps1
+index 16ef7d9..2debf11 100644
+--- a/tools/chat-e2e.ps1
++++ b/tools/chat-e2e.ps1
+@@ -1,21 +1,49 @@
++# chat-e2e.ps1 — one-off end-to-end check: desktop shell window next to the web chat.
++#
++# Everything machine-specific is a parameter. This script used to carry the
++# author's LAN address, a real bearer token and two absolute tool paths: nobody
++# else could run it, and the token was a leak (device audit H18 family).
++#
++#   .\chat-e2e.ps1 -StageUrl 'http://192.168.1.10:3080/desktop/live2d/stage#t=<token>' -WebUrl 'http://192.168.1.10:3080/?token=<token>'
++#
++# Writes evidence under <shell>\outbox\win-chat-e2e\.
++param(
++  [string]$StageUrl = 'http://192.168.1.10:3080/desktop/live2d/stage#t=<token>',
++  [string]$WebUrl = 'http://192.168.1.10:3080/?token=<token>',
++  [string]$ShellRoot = (Split-Path $PSScriptRoot -Parent),
++  [string]$WorkDir = $env:TEMP,
++  [string]$ChatScript = '',
++  [string]$ShotTool = $env:FATFISH_SHOT_TOOL
++)
+ $ErrorActionPreference = 'Stop'
+ if ((Get-Process -Id $PID).SessionId -eq 0) { throw 'refusing Session 0' }
+-$root = 'C:\dsh\workspace\fatfish-tauri'
+-$out = Join-Path $root 'outbox\win-chat-e2e\evidence'
++$out = Join-Path $ShellRoot 'outbox\win-chat-e2e\evidence'
+ New-Item -ItemType Directory -Force -Path $out | Out-Null
+ Get-Process fatfish-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+ Start-Sleep -Seconds 2
+-$exe = Join-Path $root 'src-tauri\target\release\fatfish-shell.exe'
+-$url = 'http://100.86.115.47:3098/desktop/live2d/stage#t=test-desktop-token-20261129'
+-$p = Start-Process -FilePath $exe -ArgumentList $url -PassThru
++$exe = Join-Path $ShellRoot 'src-tauri\target\release\fatfish-shell.exe'
++if (-not (Test-Path $exe)) { throw "missing exe: $exe" }
++$p = Start-Process -FilePath $exe -ArgumentList $StageUrl -PassThru
+ Start-Sleep -Seconds 8
+-$n3 = 'http://100.86.115.47:3098/?token=<REDACTED>'
+ $nodeOut = Join-Path $out 'chat-node.out.txt'
+ $nodeErr = Join-Path $out 'chat-node.err.txt'
+-$chat = Start-Process -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList @('n3-chat4.mjs', $n3) -WorkingDirectory 'C:\dsh\workspace\pw' -RedirectStandardOutput $nodeOut -RedirectStandardError $nodeErr -PassThru -WindowStyle Hidden
+-Start-Sleep -Seconds 85
+-& 'E:\root\dsh\bin\win-gui.ps1' -Action screenshot -Path (Join-Path $out 'chat-desktop.png') | Out-Null
++$chat = $null
++if ($ChatScript -and (Test-Path $ChatScript)) {
++  $node = (Get-Command node -ErrorAction Stop).Source
++  $chat = Start-Process -FilePath $node -ArgumentList @($ChatScript, $WebUrl) -WorkingDirectory $WorkDir -RedirectStandardOutput $nodeOut -RedirectStandardError $nodeErr -PassThru -WindowStyle Hidden
++  Start-Sleep -Seconds 85
++} else {
++  Write-Host 'chat script not configured (set -ChatScript); only the shell was started'
++  Start-Sleep -Seconds 20
++}
++if ($ShotTool) {
++  & $ShotTool -Action screenshot -Path (Join-Path $out 'chat-desktop.png') | Out-Null
++} else {
++  Write-Host 'screenshot tool not configured (set FATFISH_SHOT_TOOL)'
++}
+ Copy-Item "$env:TEMP\fatfish-shell.log" (Join-Path $out 'shell.log') -ErrorAction SilentlyContinue
+ Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+-Stop-Process -Id $chat.Id -Force -ErrorAction SilentlyContinue
+-@('# chat e2e', 'tauriPid=' + $p.Id, 'chatPid=' + $chat.Id, 'screenshot=chat-desktop.png', 'n3=' + $n3) | Set-Content (Join-Path $root 'outbox\win-chat-e2e\result.md') -Encoding UTF8
++if ($chat) { Stop-Process -Id $chat.Id -Force -ErrorAction SilentlyContinue }
++# Only the origin goes into the report: the URL may carry a live token.
++$webOrigin = ([uri]$WebUrl).GetLeftPart('Authority')
++@('# chat e2e', 'tauriPid=' + $p.Id, 'chatPid=' + ($(if ($chat) { $chat.Id } else { 'none' })), 'screenshot=chat-desktop.png', 'webOrigin=' + $webOrigin) | Set-Content (Join-Path $ShellRoot 'outbox\win-chat-e2e\result.md') -Encoding UTF8
+diff --git a/tools/host-registry-check.ps1 b/tools/host-registry-check.ps1
+index 1da85e4..e8c14a7 100644
+--- a/tools/host-registry-check.ps1
++++ b/tools/host-registry-check.ps1
+@@ -1,14 +1,30 @@
+-$ErrorActionPreference='Stop'
++# host-registry-check.ps1 — start the built shell and record which host it dialed.
++#
++# Parameters instead of the author's machine: the checkout root, the screenshot
++# tool and the expected active host used to be hard-coded (including a local
++# E:\ path that only existed on the author's box).
++#
++#   .\host-registry-check.ps1 -ActiveHost lan
++param(
++  [string]$ShellRoot = (Split-Path $PSScriptRoot -Parent),
++  [string]$ActiveHost = 'selfcheck',
++  [string]$ShotTool = $env:FATFISH_SHOT_TOOL
++)
++$ErrorActionPreference = 'Stop'
+ if ((Get-Process -Id $PID).SessionId -eq 0) { throw 'refusing Session 0' }
+-$root='C:\dsh\workspace\fatfish-tauri'
+-$out=Join-Path $root 'outbox\win-host-registry\evidence'
++$out = Join-Path $ShellRoot 'outbox\win-host-registry\evidence'
+ New-Item -ItemType Directory -Force -Path $out | Out-Null
+ Get-Process fatfish-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+ Start-Sleep -Seconds 2
+-$exe=Join-Path $root 'src-tauri\target\release\fatfish-shell.exe'
+-$p=Start-Process -FilePath $exe -PassThru
++$exe = Join-Path $ShellRoot 'src-tauri\target\release\fatfish-shell.exe'
++if (-not (Test-Path $exe)) { throw "missing exe: $exe" }
++$p = Start-Process -FilePath $exe -PassThru
+ Start-Sleep -Seconds 18
+-& 'E:\root\dsh\bin\win-gui.ps1' -Action screenshot -Path (Join-Path $out 'host-sister.png') | Out-Null
++if ($ShotTool) {
++  & $ShotTool -Action screenshot -Path (Join-Path $out 'host-registry.png') | Out-Null
++} else {
++  Write-Host 'screenshot tool not configured (set FATFISH_SHOT_TOOL)'
++}
+ Copy-Item "$env:TEMP\fatfish-shell.log" (Join-Path $out 'shell.log') -ErrorAction SilentlyContinue
+-@('# host registry check', 'exe=' + (Get-Item $exe).Length, 'pid=' + $p.Id, 'activeHost=sister', 'screenshot=host-sister.png', 'log=', (Get-Content (Join-Path $out 'shell.log') -Tail 10 -ErrorAction SilentlyContinue)) | Set-Content (Join-Path $root 'outbox\win-host-registry\result.md') -Encoding UTF8
++@('# host registry check', 'exe=' + (Get-Item $exe).Length, 'pid=' + $p.Id, 'activeHost=' + $ActiveHost, 'screenshot=host-registry.png', 'log=', (Get-Content (Join-Path $out 'shell.log') -Tail 10 -ErrorAction SilentlyContinue)) | Set-Content (Join-Path $ShellRoot 'outbox\win-host-registry\result.md') -Encoding UTF8
+ Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+diff --git a/tools/real-shot.ps1 b/tools/real-shot.ps1
+index ff4fd8f..2158691 100644
+--- a/tools/real-shot.ps1
++++ b/tools/real-shot.ps1
+@@ -1,23 +1,39 @@
++# real-shot.ps1 — start the built shell against a stage page and take two screenshots.
++#
++# Machine-specific values are parameters (the author's LAN address, token and
++# absolute screenshot-tool path used to be hard-coded here).
++#
++#   .\real-shot.ps1 -StageUrl 'http://192.168.1.10:3080/desktop/live2d/stage#t=<token>'
++param(
++  [string]$StageUrl = 'http://192.168.1.10:3080/desktop/live2d/stage#t=<token>',
++  [string]$ShellRoot = (Split-Path $PSScriptRoot -Parent),
++  [string]$ShotTool = $env:FATFISH_SHOT_TOOL
++)
+ $ErrorActionPreference = 'Stop'
+ if ((Get-Process -Id $PID).SessionId -eq 0) { throw 'refusing Session 0' }
+-$root = 'C:\dsh\workspace\fatfish-tauri'
+-$out = Join-Path $root 'outbox\win-fatfish-real-01\evidence'
++$out = Join-Path $ShellRoot 'outbox\win-fatfish-real-01\evidence'
+ New-Item -ItemType Directory -Force -Path $out | Out-Null
+-$exe = Join-Path $root 'src-tauri\target\release\fatfish-shell.exe'
++$exe = Join-Path $ShellRoot 'src-tauri\target\release\fatfish-shell.exe'
+ if (-not (Test-Path $exe)) { throw "missing exe: $exe" }
+ Get-Process fatfish-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+ Start-Sleep -Seconds 2
+-$url = 'http://100.86.115.47:3098/desktop/live2d/stage#t=test-desktop-token-20261129'
+-$p = Start-Process -FilePath $exe -ArgumentList $url -PassThru
++$p = Start-Process -FilePath $exe -ArgumentList $StageUrl -PassThru
+ Start-Sleep -Seconds 2
+ Start-Sleep -Seconds 20
+-& 'E:\root\dsh\bin\win-gui.ps1' -Action screenshot -Path (Join-Path $out 'real-stage-1.png')
++function Save-Shot([string]$Path) {
++  if ($ShotTool) {
++    & $ShotTool -Action screenshot -Path $Path | Out-Null
++  } else {
++    Write-Host 'screenshot tool not configured (set FATFISH_SHOT_TOOL)'
++  }
++}
++Save-Shot (Join-Path $out 'real-stage-1.png')
+ Start-Sleep -Seconds 4
+-& 'E:\root\dsh\bin\win-gui.ps1' -Action screenshot -Path (Join-Path $out 'real-stage-2.png')
++Save-Shot (Join-Path $out 'real-stage-2.png')
+ Copy-Item "$env:TEMP\fatfish-shell.log" (Join-Path $out 'shell.log') -Force
+ Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+ $lines = Get-Content (Join-Path $out 'shell.log') -ErrorAction SilentlyContinue
+-$nav = ($lines | Select-String 'navigate ok host=100.86.115.47' | Measure-Object).Count
++$nav = ($lines | Select-String 'navigate ok host=' | Measure-Object).Count
+ @(
+   '# real stage shot',
+   'exe=' + (Get-Item $exe).Length + ' bytes',
+@@ -25,4 +41,4 @@ $nav = ($lines | Select-String 'navigate ok host=100.86.115.47' | Measure-Object
+   'screenshots=' + ((Get-ChildItem $out -Filter '*.png' | Measure-Object).Count),
+   'log=',
+   ($lines | Select-Object -Last 8)
+-) | Set-Content (Join-Path $root 'outbox\win-fatfish-real-01\result.md') -Encoding UTF8
++) | Set-Content (Join-Path $ShellRoot 'outbox\win-fatfish-real-01\result.md') -Encoding UTF8
+diff --git a/tools/single-instance-check.ps1 b/tools/single-instance-check.ps1
+index 973ff42..d47adb5 100644
+--- a/tools/single-instance-check.ps1
++++ b/tools/single-instance-check.ps1
+@@ -1,7 +1,11 @@
++param(
++  # Checkout root; defaults to the repo this script lives in (never a hard-coded machine path).
++  [string]$Root = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
++)
+ $ErrorActionPreference = 'Stop'
+ if ((Get-Process -Id $PID).SessionId -eq 0) { throw 'refusing Session 0: needs an interactive desktop' }
+ 
+-$root = 'C:\dsh\workspace\fatfish-tauri'
++$root = $Root
+ $exe = Join-Path $root 'src-tauri\target\release\fatfish-shell.exe'
+ if (-not (Test-Path $exe)) { throw "missing exe: $exe (run tools\build.ps1 first)" }
+ 
+diff --git a/tools/thermal-a-b.ps1 b/tools/thermal-a-b.ps1
+index a1f07a0..dcc767c 100644
+--- a/tools/thermal-a-b.ps1
++++ b/tools/thermal-a-b.ps1
+@@ -1,18 +1,28 @@
+-param([int]$Fps = 60)
++# thermal-a-b.ps1 — CPU per frame-rate tier for the shell + its WebView2 tree.
++#
++# The base address and checkout root are parameters (they used to be the author's
++# LAN IP on a second port and an absolute C:\ workspace path).
++#
++#   .\thermal-a-b.ps1 -Fps 60 -StageBase 'http://192.168.1.10:3080/desktop/live2d/stage'
++param(
++  [int]$Fps = 60,
++  [string]$StageBase = 'http://192.168.1.10:3080/desktop/live2d/stage',
++  [string]$ShellRoot = (Split-Path $PSScriptRoot -Parent)
++)
+ $ErrorActionPreference = 'Continue'
+-$root = 'C:\dsh\workspace\fatfish-tauri'
+-$out = Join-Path $root "outbox\win-thermal-ab-$Fps\evidence"
++$out = Join-Path $ShellRoot "outbox\win-thermal-ab-$Fps\evidence"
+ New-Item -ItemType Directory -Force -Path $out | Out-Null
+ try {
+   if ((Get-Process -Id $PID).SessionId -eq 0) { throw 'Session 0' }
+   Get-Process fatfish-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+   Start-Sleep -Seconds 2
+-  $exe = Join-Path $root 'src-tauri\target\release\fatfish-shell.exe'
+-  $url = "http://100.86.115.47:3099/desktop/live2d/stage?fps=$Fps"
++  $exe = Join-Path $ShellRoot 'src-tauri\target\release\fatfish-shell.exe'
++  if (-not (Test-Path $exe)) { throw "missing exe: $exe" }
++  $url = "$StageBase?fps=$Fps"
+   $p = Start-Process -FilePath $exe -ArgumentList $url -PassThru
+   Start-Sleep -Seconds 15
+   $all = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"
+-  $roots = @($all | Where-Object { $_.CommandLine -match 'fatfish-shell\.exe|dev\.dsh\.fatfish' })
++  $roots = @($all | Where-Object { $_.CommandLine -match 'fatfish-shell\.exe' })
+   $ids = New-Object System.Collections.Generic.List[int]
+   function Add-Tree([int]$parent) {
+     foreach ($x in $all) {
+diff --git a/tools/thermal-sample.ps1 b/tools/thermal-sample.ps1
+index beadac3..a627bdb 100644
+--- a/tools/thermal-sample.ps1
++++ b/tools/thermal-sample.ps1
+@@ -1,15 +1,24 @@
++# thermal-sample.ps1 — 30 s CPU sample of the shell + its WebView2 children.
++#
++# The address, token and checkout root are parameters now (they used to be the
++# author's LAN IP and an absolute C:\ workspace path).
++#
++#   .\thermal-sample.ps1 -StageUrl 'http://192.168.1.10:3080/desktop/live2d/stage?fps=30#t=<token>'
++param(
++  [string]$StageUrl = 'http://192.168.1.10:3080/desktop/live2d/stage?fps=30#t=<token>',
++  [string]$ShellRoot = (Split-Path $PSScriptRoot -Parent)
++)
+ $ErrorActionPreference = 'Continue'
+-$root = 'C:\dsh\workspace\fatfish-tauri'
+-$out = Join-Path $root 'outbox\win-thermal-baseline\evidence'
++$out = Join-Path $ShellRoot 'outbox\win-thermal-baseline\evidence'
+ New-Item -ItemType Directory -Force -Path $out | Out-Null
+ $err = Join-Path $out 'thermal-error.txt'
+ try {
+   if ((Get-Process -Id $PID).SessionId -eq 0) { throw 'refusing Session 0' }
+   Get-Process fatfish-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+   Start-Sleep -Seconds 2
+-  $exe = Join-Path $root 'src-tauri\target\release\fatfish-shell.exe'
+-  $url = 'http://100.86.115.47:3098/desktop/live2d/stage?fps=30#t=test-desktop-token-20261129'
+-  $p = Start-Process -FilePath $exe -ArgumentList $url -PassThru
++  $exe = Join-Path $ShellRoot 'src-tauri\target\release\fatfish-shell.exe'
++  if (-not (Test-Path $exe)) { throw "missing exe: $exe" }
++  $p = Start-Process -FilePath $exe -ArgumentList $StageUrl -PassThru
+   Start-Sleep -Seconds 12
+   $launchAt = $p.StartTime
+   $web = @(Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -ge $launchAt.AddSeconds(-3) })
+@@ -43,7 +52,7 @@ try {
+     webviewProcesses = @($web | ForEach-Object { $_.Id })
+     windowSeconds = [math]::Round($dt,1)
+     navigateOk = $nav
+-    note = 'Shell + WebView2 child processes CPU; FPS/GPU util pending. fps=30 test; baseline 136.9% at uncapped.'
++    note = 'Shell + WebView2 child processes CPU; FPS/GPU util pending. fps=30 test.'
+   }
+   $record | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $out 'thermal-baseline.json') -Encoding UTF8
+   Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+diff --git a/tools/verify-window.ps1 b/tools/verify-window.ps1
+index 99f445c..00b2a64 100644
+--- a/tools/verify-window.ps1
++++ b/tools/verify-window.ps1
+@@ -1,6 +1,10 @@
+ # verify-window.ps1 — v2 窗口层只读测量（WBS §4 · C 包）
+ #
+-# 在**已登录的交互桌面**（Session 1）里运行；Session 0 直接拒绝。
++# **Windows only**：脚本用 Win32（EnumWindows / GetWindowRect / WindowFromPoint /
++# SetProcessDpiAwarenessContext）与 PowerShell，macOS/Linux 上没有对应概念，也不存在
++# "Session 0/1" 之分——那只是 Windows 服务会话与交互桌面的区别（H23）。
++#
++# 在 Windows 的**已登录交互桌面**（Session 1）里运行；Session 0 直接拒绝。
+ #
+ # 它做什么（只移光标，不点击；不杀不是自己启动的进程）：
+ #   1. 可选：跑 `--diagnose`，让壳把 window_state 写到 %TEMP%\fatfish-diag.json 后退出（不显示窗口）

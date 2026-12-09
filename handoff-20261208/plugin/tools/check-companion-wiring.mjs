@@ -24,6 +24,8 @@ import { fileURLToPath } from 'node:url'
 
 // W7: client.js is a facade over src/stage-app/ — read the tree, not one file.
 import { readSourceTree } from '../test/_source-tree.mjs'
+// W9: the stale-bundle check follows the real client import graph.
+import { analyze } from '../scripts/check-reachability.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN = path.resolve(HERE, '..')
@@ -102,7 +104,9 @@ check('index.js wires the main-session DND/activity observer', () => {
 /* ------------------------------------------------------------------ */
 
 check('routes.js serves the §12 companion surface', () => {
-  const source = read(PLUGIN, 'routes.js')
+  // W3/W9: routes.js is a facade; the op tables and the desktop route table
+  // live under src/host/**. Read the tree so the guard survives the split.
+  const source = readSourceTree(['routes.js', 'src/host']).text
   // Paths are composed from DESKTOP_PREFIX, so assert the path keys instead of
   // a full literal that would only match if the constant were inlined.
   const paths = [
@@ -115,8 +119,9 @@ check('routes.js serves the §12 companion surface', () => {
   ]
   for (const need of paths) assert(source.includes(need), `missing route key ${need}`)
   assert(/safeSlug|path: DESKTOP_PATHS\.screenFrame/.test(source), 'screen-frame is not registered')
-  assert(/op === 'companion-state'/.test(source), 'Web op=companion-state missing')
-  assert(/op === 'companion-mute'/.test(source), 'Web op=companion-mute missing')
+  // W3 table-ised the ops: the contract is the key in POST_OPS / GET_OPS.
+  assert(/['"]companion-state['"]\s*:\s*handlers\./.test(source), 'Web op=companion-state missing')
+  assert(/['"]companion-mute['"]\s*:\s*handlers\./.test(source), 'Web op=companion-mute missing')
   assert(/COMPANION_FRAME_MAX_BODY\s*=\s*4\s*\*\s*1024\s*\*\s*1024/.test(source), 'screen-frame body cap is not 4 MB')
   assert(/redactSecrets/.test(source), 'state payloads are not redacted')
   assert(/syncCaptureAvailability/.test(source), 'capture availability is not driven by SSE clients')
@@ -259,17 +264,15 @@ check('no unfinished-implementation placeholder in plugin sources', () => {
 check('lib/client.js is newer than every bundled src file', () => {
   const lib = path.join(PLUGIN, 'lib', 'client.js')
   const libAt = statSync(lib).mtimeMs
-  const stale = []
-  for (const entry of readdirSync(path.join(PLUGIN, 'src'), { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.js')) continue
-    const at = statSync(path.join(PLUGIN, 'src', entry.name)).mtimeMs
-    if (at > libAt) stale.push(entry.name)
-  }
-  for (const name of ['index.js', 'routes.js']) {
-    if (statSync(path.join(PLUGIN, name)).mtimeMs > libAt) stale.push(name)
-  }
+  // Only the files that esbuild actually pulls into lib/client.js matter.
+  // Host-only entries (index.js, routes.js, src/desktop-stage.js) have their
+  // own build/validation and must not make this guard red just by being edited.
+  const { reachable } = analyze(PLUGIN, ['src/client.js'])
+  const stale = [...reachable]
+    .filter(file => statSync(file).mtimeMs > libAt)
+    .map(file => path.relative(PLUGIN, file).split(path.sep).join('/'))
   assert(stale.length === 0, `rebuild lib/client.js (stale vs ${stale.join(', ')})`)
-  return 'fresh'
+  return `fresh (${reachable.size} bundled files)`
 })
 
 /* ------------------------------------------------------------------ */
