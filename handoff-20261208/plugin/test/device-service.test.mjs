@@ -10,10 +10,11 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { assertPrivate } from './_private.mjs'
 import {
   PAIR_CODE_TTL_MS,
   PAIR_MAX_ATTEMPTS,
@@ -93,7 +94,7 @@ test('offer registers a pending code; status is pending until approval', () => {
 
     // The file is 0600 and the pairing secret is stored hashed, never plaintext.
     const file = path.join(ctx.dir, 'devices.json')
-    assert.equal(statSync(file).mode & 0o777, 0o600)
+    assertPrivate(file)
     const stored = readFileSync(file, 'utf8')
     assert.equal(stored.includes(SECRET), false)
     assert.equal(JSON.parse(stored).pending[0].secretHash, hashPairSecret(SECRET))

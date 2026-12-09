@@ -12,11 +12,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import {
-  mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync,
+  mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { assertPrivate } from './_private.mjs'
 import {
   createDesktopRoutes, desktopSettings, foldBusState, frameToSse, resolveDesktopBindToken,
 } from '../routes.js'
@@ -728,7 +729,7 @@ test('bind token is generated once, persisted 0600 and reused', () => {
     assert.ok(first.token.length >= 32)
     assert.equal(first.source, 'generated')
     const file = path.join(stateDir, 'desktop-token')
-    assert.equal(statSync(file).mode & 0o777, 0o600)
+    assertPrivate(file)
 
     const second = resolveDesktopBindToken(settings)
     assert.equal(second.source, 'file')

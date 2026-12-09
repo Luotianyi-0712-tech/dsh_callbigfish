@@ -11,10 +11,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync,
+  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+
+import { assertPrivate, assertPrivateDir } from './_private.mjs'
 import {
   PRESENCE_DEFER_ORIGIN_MS,
   PRESENCE_HEARTBEAT_MS,
@@ -46,11 +48,10 @@ test('presence heartbeats a 0600 file and removes it on stop', async () => {
     assert.equal(presence.running, true)
     assert.equal(existsSync(file), true)
 
-    // Directory was created for us and is private.
-    const dirMode = statSync(path.dirname(file)).mode & 0o777
-    assert.equal(dirMode, 0o700)
-    const fileMode = statSync(file).mode & 0o777
-    assert.equal(fileMode, 0o600)
+    // Directory was created for us and is private: POSIX 0700, and on Windows
+    // the ACL grants no interactive user (Node synthesises no POSIX modes).
+    assertPrivateDir(path.dirname(file))
+    assertPrivate(file)
 
     const first = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(first.hostId, 'luo-linux')
@@ -66,6 +67,26 @@ test('presence heartbeats a 0600 file and removes it on stop', async () => {
     const second = JSON.parse(readFileSync(file, 'utf8'))
     assert.ok(second.updatedAt >= first.updatedAt)
     assert.ok(presence.writes >= 2)
+    // The atomic write must not leave its temp snapshot behind, even when a
+    // previous beat failed mid-flight.
+    assert.deepEqual(readdirSync(path.dirname(file)), ['presence.json'])
+
+    // Windows: a reader holding the target makes replace-by-rename fail with
+    // EPERM (POSIX allows it). The write must degrade to an in-place update
+    // instead of turning every beat of the race into a failure.
+    if (process.platform === 'win32') {
+      const beforeFallback = presence.writes
+      const reader = openSync(file, 'r')
+      try {
+        presence.setInfo({ note: 'reader-race' })
+      } finally {
+        closeSync(reader)
+      }
+      assert.ok(presence.writes > beforeFallback, 'in-place fallback keeps the heartbeat alive')
+      assert.equal(JSON.parse(readFileSync(file, 'utf8')).note, 'reader-race')
+      assert.equal(presence.diagnostics().lastError, null)
+      assert.deepEqual(readdirSync(path.dirname(file)), ['presence.json'])
+    }
   } finally {
     assert.equal(presence.stop(), true)
     assert.equal(existsSync(file), false)
@@ -138,6 +159,11 @@ test('presence default paths follow the frozen contract (§1)', () => {
     defaultPresenceFile({ platform: 'linux', env: {}, homedir: '/home/luo' }),
     '/home/luo/.local/state/dsh/fatfish-presence.json',
   )
+  // macOS: ~/Library/Application Support/dsh (POSIX separators on any host).
+  assert.equal(
+    defaultPresenceFile({ platform: 'darwin', env: {}, homedir: '/Users/luo' }),
+    '/Users/luo/Library/Application Support/dsh/fatfish-presence.json',
+  )
   // A relative XDG_STATE_HOME is invalid per the XDG spec: use the default.
   assert.equal(
     defaultPresenceFile({ platform: 'linux', env: { XDG_STATE_HOME: 'relative/state' }, homedir: '/home/luo' }),
@@ -152,6 +178,16 @@ test('a configured presence path expands %VAR%/~/ and otherwise keeps the defaul
   assert.equal(resolvePresenceFile('~/run/presence.json', options), '/home/luo/run/presence.json')
   assert.equal(resolvePresenceFile('%PRESENCE_ROOT%/p.json', options), '/srv/presence/p.json')
   assert.equal(resolvePresenceFile('/abs/presence.json', options), '/abs/presence.json')
+  // A Windows target path stays verbatim too (checked from either host).
+  assert.equal(
+    resolvePresenceFile('C:\\custom\\presence.json', { platform: 'win32', env: {}, homedir: 'C:\\Users\\luo' }),
+    'C:\\custom\\presence.json',
+  )
+  // `~\\` (Windows-style home) expands by string substitution, not path.join.
+  assert.equal(
+    resolvePresenceFile('~\\run\\p.json', { platform: 'win32', env: {}, homedir: 'C:\\Users\\luo' }),
+    'C:\\Users\\luo\\run\\p.json',
+  )
   // An unknown %VAR% stays verbatim instead of silently becoming a relative path.
   assert.equal(resolvePresenceFile('%NOPE%/p.json', options), path.resolve('%NOPE%/p.json'))
 })
@@ -345,7 +381,7 @@ test('a failed write is logged with path/code and the heartbeat keeps retrying',
     assert.match(log, /retry \d+\/\d+ in \d+ms/)
     assert.match(log, /code=/)
     assert.ok(log.includes(file))
-    assert.equal(statSync(errorLog).mode & 0o777, 0o600)
+    assertPrivate(errorLog)
     // Diagnostics never throw and always answer the same shape.
     assert.equal(readPresenceFile(file).exists, false)
   } finally {
@@ -359,10 +395,15 @@ test('a transient write failure recovers on a later heartbeat', async () => {
   const blocker = path.join(dir, 'blocker')
   writeFileSync(blocker, 'x')
   const file = path.join(blocker, 'presence.json')
-  const presence = createPresence({ file, info: { hostId: 'recover', port: 8080 }, heartbeatMs: 120 })
+  const errorLog = path.join(dir, 'presence-error.log')
+  const presence = createPresence({
+    file, info: { hostId: 'recover', port: 8080 }, heartbeatMs: 120, errorLog,
+  })
   try {
     assert.equal(presence.start(), true)
     assert.equal(presence.diagnostics().writes, 0)
+    const failedCode = presence.diagnostics().lastError?.code || null
+    assert.ok(failedCode, 'the transient failure is recorded with a code')
     // The path becomes writable again: the next heartbeat must pick it up.
     rmSync(blocker, { force: true })
     mkdirSync(blocker)
@@ -371,6 +412,15 @@ test('a transient write failure recovers on a later heartbeat', async () => {
     assert.ok(diagnostics.writes >= 1)
     assert.equal(diagnostics.lastError, null)
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).hostId, 'recover')
+    // The recovery line says "recovered" and must not repeat the old error code
+    // (that used to read like a second failure).
+    const log = readFileSync(errorLog, 'utf8')
+    assert.match(log, /stage=recovered/)
+    assert.equal(
+      new RegExp(`stage=recovered code=${failedCode}`).test(log),
+      false,
+      `recovered line must not carry the old code ${failedCode}`,
+    )
   } finally {
     presence.stop()
     rmSync(dir, { recursive: true, force: true })

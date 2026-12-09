@@ -14,10 +14,11 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { assertPrivate } from './_private.mjs'
 import { createBridge, desktopOptions } from '../index.js'
 
 function captureLogger() {
@@ -168,7 +169,7 @@ test('a configured presenceFile heartbeats with the listener origin and a 0600 g
     const grantFile = value.grantFile
     assert.equal(grantFile, path.join(stateDir, 'desktop-token'))
     assert.equal(existsSync(grantFile), true)
-    assert.equal(statSync(grantFile).mode & 0o777, 0o600)
+    assertPrivate(grantFile)
     assert.equal(readFileSync(grantFile, 'utf8').trim(), token)
     assert.equal(text.includes(token), false)
 

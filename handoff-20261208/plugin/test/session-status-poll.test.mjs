@@ -10,9 +10,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-
 import {
   SESSION_STATUS_DESKTOP_URL,
   SESSION_STATUS_INTERVAL_MS,
@@ -26,7 +23,11 @@ import {
   resolveSessionStatusUrl,
 } from '../src/session-status.js'
 
-const CLIENT_SRC = readFileSync(fileURLToPath(new URL('../src/client.js', import.meta.url)), 'utf8')
+import { readSourceTree } from './_source-tree.mjs'
+
+// client.js becomes a facade that re-exports the stage-app split: read the
+// whole tree so the wiring assertions survive the move.
+const CLIENT_SRC = readSourceTree(['src/client.js', 'src/stage-app']).text
 
 function payload(overrides = {}) {
   return {

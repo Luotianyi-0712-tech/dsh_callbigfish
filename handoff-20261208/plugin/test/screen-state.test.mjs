@@ -10,10 +10,11 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { assertPrivate } from './_private.mjs'
 import {
   SCREEN_DEFAULT_ENABLED,
   SCREEN_STATE_FILE,
@@ -21,6 +22,7 @@ import {
 } from '../bridge/screen-state.js'
 import { createScreenLoop } from '../src/companion/screen-loop.js'
 import { createCompanionPolicy } from '../src/companion/policy.js'
+import { readSourceTree } from './_source-tree.mjs'
 
 function tempDir() {
   return mkdtempSync(path.join(os.tmpdir(), 'fatfish-screen-state-'))
@@ -64,7 +66,7 @@ test('screen state defaults to enabled and persists a 0600 toggle', () => {
     assert.equal(off.enabled, false)
     assert.equal(off.changed, true)
     const file = path.join(dir, SCREEN_STATE_FILE)
-    assert.equal(statSync(file).mode & 0o777, 0o600)
+    assertPrivate(file)
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).enabled, false)
 
     // Idempotent writes: no change => no rewrite needed.
@@ -185,7 +187,7 @@ test('inputActive no longer blocks screen observations (delivery + submit)', asy
 test('runtime keeps the persisted toggle across start()', () => {
   // Source guard: `start()` used to overwrite the config default after the
   // owner had toggled the switch; the runtime now keeps a mutable value.
-  const runtime = readFileSync(new URL('../src/companion/runtime.js', import.meta.url), 'utf8')
+  const runtime = readSourceTree(['src/companion/runtime.js']).text
   assert.match(runtime, /let screenEnabled = boolOf\(screenConfig\.enabled, true\)/)
   assert.match(runtime, /screenEnabled = values\.screen/)
 })

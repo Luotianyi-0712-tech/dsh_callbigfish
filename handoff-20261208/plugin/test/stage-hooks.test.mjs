@@ -20,9 +20,6 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-
 import {
   STAGE_STORAGE_KEY,
   TAP_DOUBLE_RADIUS,
@@ -34,9 +31,14 @@ import {
   tapGestureFor,
 } from '../src/stage.js'
 
-const STAGE_SRC = readFileSync(fileURLToPath(new URL('../src/stage.js', import.meta.url)), 'utf8')
-const CLIENT_SRC = readFileSync(fileURLToPath(new URL('../src/client.js', import.meta.url)), 'utf8')
-const RENDERER_SRC = readFileSync(fileURLToPath(new URL('../src/renderer.js', import.meta.url)), 'utf8')
+import { readSourceTree } from './_source-tree.mjs'
+
+// hookSource() slices one function body out of a single file, so the hook
+// fixture stays src/stage.js (Step 5/6 do not split it). client.js becomes a
+// facade around src/stage-app, so the Stage contract is asserted on the tree.
+const STAGE_SRC = readSourceTree(['src/stage.js']).text
+const CLIENT_SRC = readSourceTree(['src/client.js', 'src/stage-app']).text
+const RENDERER_SRC = readSourceTree(['src/renderer.js']).text
 
 /* ------------------------------------------------------------------ */
 /* stageLayout: Web default is unchanged, desktop is fill + no chrome  */

@@ -9,9 +9,6 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-
 import {
   buildCompanionStatus,
   callClockText,
@@ -19,7 +16,9 @@ import {
 } from '../bridge/companion-status.js'
 import { companionStatusSchema } from '../index.js'
 
-const INDEX_SRC = readFileSync(fileURLToPath(new URL('../index.js', import.meta.url)), 'utf8')
+import { readSourceTree } from './_source-tree.mjs'
+
+const INDEX_SRC = readSourceTree(['index.js']).text
 
 function call(overrides = {}) {
   return { state: 'idle', callId: null, sessionId: null, since: null, durationMs: 0, ...overrides }

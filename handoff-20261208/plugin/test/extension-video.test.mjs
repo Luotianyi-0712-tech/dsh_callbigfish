@@ -15,10 +15,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { assertPrivate } from './_private.mjs'
 import {
   EXT_TOKEN_FILE,
   VIDEO_FRESH_MS,
@@ -120,7 +121,7 @@ test('the extension token is generated once, 0600, and checked in constant time'
     const file = path.join(dir, EXT_TOKEN_FILE)
     assert.equal(service.tokenFile, file)
     assert.equal(existsSync(file), true)
-    assert.equal(statSync(file).mode & 0o777, 0o600)
+    assertPrivate(file)
     assert.equal(readFileSync(file, 'utf8').trim(), token)
     assert.equal(service.authorize(token), true)
     assert.equal(service.authorize('nope'), false)

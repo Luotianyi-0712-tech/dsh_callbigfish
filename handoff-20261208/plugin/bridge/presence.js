@@ -46,6 +46,12 @@ export const PRESENCE_RETRY_MS = 10_000
 export const PRESENCE_DEFER_ORIGIN_MS = 10_000
 /** Identical error-log lines are collapsed within this window (2 s retries). */
 const ERROR_LOG_INTERVAL_MS = 30_000
+/**
+ * Windows makes `rename()` over an open file fail with one of these codes
+ * (POSIX allows it). A reader merely holding the heartbeat open must not turn
+ * every second beat into a failure: fall back to an in-place write.
+ */
+const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
 /** Keys that must never land in a discoverable file. */
 const SECRET_PATTERN = /(token|secret|password|passwd|credential|authorization|cookie)/i
 const MAX_INFO_DEPTH = 2
@@ -83,12 +89,15 @@ export function defaultPresenceFile({
       : path.win32.join(home, 'AppData', 'Local')
     return path.win32.join(local, 'dsh', 'fatfish-presence.json')
   }
+  // POSIX branches always join with POSIX semantics: this function advertises
+  // the *target* platform's layout, so calling it from a Windows test for
+  // `platform: 'linux'` must not produce backslashes.
   if (platform === 'darwin') {
-    return path.join(home, 'Library', 'Application Support', 'dsh', 'fatfish-presence.json')
+    return path.posix.join(home, 'Library', 'Application Support', 'dsh', 'fatfish-presence.json')
   }
   const xdg = typeof env?.XDG_STATE_HOME === 'string' ? env.XDG_STATE_HOME.trim() : ''
-  const stateRoot = xdg && path.posix.isAbsolute(xdg) ? xdg : path.join(home, '.local', 'state')
-  return path.join(stateRoot, 'dsh', 'fatfish-presence.json')
+  const stateRoot = xdg && path.posix.isAbsolute(xdg) ? xdg : path.posix.join(home, '.local', 'state')
+  return path.posix.join(stateRoot, 'dsh', 'fatfish-presence.json')
 }
 
 /**
@@ -103,7 +112,10 @@ export function expandPresencePath(raw, {
   let text = typeof raw === 'string' ? raw.trim() : ''
   if (!text) return ''
   const home = typeof homedir === 'string' && homedir ? homedir : os.homedir()
-  if (text === '~' || text.startsWith('~/') || text.startsWith('~\\')) text = path.join(home, text.slice(1))
+  // `~` expansion is a string substitution, not a join: the path may describe
+  // another platform, and `path.join` would use the *host* separator.
+  if (text === '~') text = home
+  else if (text.startsWith('~/') || text.startsWith('~\\')) text = `${home}${text.slice(1)}`
   text = text.replace(/%([^%\\/]+)%/g, (match, name) => {
     const value = env?.[name]
     return typeof value === 'string' && value ? value : match
@@ -122,8 +134,13 @@ export function expandPresencePath(raw, {
 export function resolvePresenceFile(configured, options = {}) {
   const raw = expandPresencePath(configured, options)
   if (!raw) return defaultPresenceFile(options)
-  // A Windows drive path stays verbatim when inspected from a POSIX test.
-  if (/^[A-Za-z]:[\\/]/.test(raw) && path.sep !== '\\') return raw
+  // An already-absolute path describes its own platform: path.resolve() would
+  // rewrite a POSIX path with the host separator on Windows (and vice versa).
+  // `platform` is the *target*; a real Windows host with no override still
+  // resolves "/abs" against its current drive, exactly as before.
+  const platform = options.platform || process.platform
+  if (platform !== 'win32' && path.posix.isAbsolute(raw) && path.sep !== '/') return raw
+  if (platform === 'win32' && /^[A-Za-z]:[\\/]/.test(raw) && path.sep !== '\\') return raw
   return path.resolve(raw)
 }
 
@@ -331,22 +348,39 @@ export function createPresence({
       recordFailure('write-failed', Object.assign(new Error('no presence path'), { code: 'ENOPRESENCE' }))
       return false
     }
+    const temp = `${target}.${pid}.${process.hrtime.bigint()}.tmp`
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
-      const temp = `${target}.${pid}.${process.hrtime.bigint()}.tmp`
-      writeFileSync(temp, `${JSON.stringify(payload(), null, 2)}\n`, { mode: 0o600 })
+      const body = `${JSON.stringify(payload(), null, 2)}\n`
+      writeFileSync(temp, body, { mode: 0o600 })
       try { chmodSync(temp, 0o600) } catch {}
-      renameSync(temp, target)
+      try {
+        renameSync(temp, target)
+      } catch (error) {
+        // Windows: a reader holding the target makes replace-by-rename fail
+        // (EPERM/EBUSY/EACCES) while an in-place overwrite still works. The body
+        // is < 1 KB, so the reader sees either the old or the new snapshot; the
+        // 2 s heartbeat then retries the atomic path.
+        if (!RETRYABLE_RENAME_CODES.has(error?.code)) throw error
+        writeFileSync(target, body, { mode: 0o600 })
+        try { chmodSync(target, 0o600) } catch {}
+      }
       writes += 1
       lastWriteAt = now()
       if (lastError) {
-        logError('recovered', lastError.code, `after ${failures} failure(s)`)
+        // The old code carried the previous failure's code into the recovery
+        // line ("recovered code=EPERM"), which read as two failures per event.
+        logError('recovered', null, `after ${failures} failure(s)`)
         lastError = null
       }
       return true
     } catch (error) {
       recordFailure('write-failed', error)
       return false
+    } finally {
+      // A failed rename used to leave the snapshot behind forever. Deleting is
+      // best effort: on Windows another process may hold the temp handle.
+      try { unlinkSync(temp) } catch {}
     }
   }
 

@@ -5,8 +5,9 @@
  *   1. `src/motion/` contains only `v3/`, and the v3 spring/engine survive;
  *   2. `renderer.js` imports motion modules only from `motion/v3/` and no
  *      longer references the deleted v2 factories/helpers;
- *   3. every relative import in `src/` and `test/` resolves to a real file
- *      (no dangling imports after the S7 deletions).
+ *   3. every relative import in `src/`, the root facades (`routes.js`,
+ *      `index.js`, `client.js`, the barrels) and `test/` resolves to a real
+ *      file (no dangling imports after the S7 deletions or a split).
  *
  * The S7 acceptance grep is scoped to `src/` (production code); this test may
  * name the deleted modules because it asserts their absence.
@@ -18,6 +19,8 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { readSourceTree } from './_source-tree.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -63,7 +66,7 @@ test('src/motion contains only the v3 tree', () => {
 })
 
 test('renderer.js imports motion modules from v3 only', () => {
-  const text = readFileSync(RENDERER, 'utf8')
+  const text = readSourceTree([RENDERER]).text
   const motionSpecs = importSpecifiers(text).filter(spec => spec.startsWith('./motion/'))
   assert.ok(motionSpecs.length >= 3, `renderer motion imports: ${motionSpecs.length}`)
   for (const spec of motionSpecs) {
@@ -79,8 +82,17 @@ test('renderer.js imports motion modules from v3 only', () => {
   }
 })
 
-test('no dangling relative imports in src/ or test/', () => {
-  for (const file of [...jsFiles(SRC), ...jsFiles(TEST)]) {
+test('no dangling relative imports in src/, root facades or test/', () => {
+  // The split turns routes.js / client.js / desktop-stage.js into facades and
+  // moves code into directories; a wrong re-export in a root facade or a stale
+  // import in a test file must fail here, not only at runtime.
+  const rootFacades = readdirSync(ROOT)
+    .filter(name => name.endsWith('.js'))
+    .map(name => path.join(ROOT, name))
+  const testModules = readdirSync(TEST)
+    .filter(name => name.endsWith('.mjs'))
+    .map(name => path.join(TEST, name))
+  for (const file of [...jsFiles(SRC), ...jsFiles(TEST), ...rootFacades, ...testModules]) {
     const specs = importSpecifiers(readFileSync(file, 'utf8'))
     for (const spec of specs) {
       if (!spec.startsWith('.')) continue

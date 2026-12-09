@@ -8,7 +8,6 @@
  * injected roll, so the whole file is deterministic and never sleeps.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 
 import {
   DND_KEYS,
@@ -16,6 +15,7 @@ import {
   POLICY_DEFAULTS,
   createCompanionPolicy,
 } from '../src/companion/policy.js'
+import { readSourceTree } from './_source-tree.mjs'
 
 let passed = 0
 const failures = []
@@ -216,7 +216,7 @@ test('boot clears durable turn facts and the panel can see their age', () => {
 })
 
 test('runtime boot calls the durable-fact clear', () => {
-  const runtime = readFileSync(new URL('../src/companion/runtime.js', import.meta.url), 'utf8')
+  const runtime = readSourceTree(['src/companion/runtime.js']).text
   assert.match(runtime, /policy\.clearDurableDndFacts\?\.\(\{ at: now\(\) \}\)/)
 })
 

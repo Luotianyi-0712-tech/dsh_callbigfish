@@ -19,8 +19,6 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 
 import {
   DEFAULT_FPS_TIER,
@@ -39,7 +37,12 @@ import {
   fpsTierLabel,
 } from '../src/desktop-stage.js'
 
-const STAGE_SRC = readFileSync(fileURLToPath(new URL('../src/desktop-stage.js', import.meta.url)), 'utf8')
+import { readSourceTree } from './_source-tree.mjs'
+
+// Existence guards read the split tree; the listener-before-mount() ordering
+// assertion still reads the entry file (the boot order lives there).
+const STAGE_ENTRY = readSourceTree(['src/desktop-stage.js']).text
+const STAGE_TREE = readSourceTree(['src/desktop-stage.js', 'src/desktop']).text
 
 function freshHandle() {
   return { fpsCap: 30, manualFps: 0, tier: null, tierFps: 0 }
@@ -182,23 +185,23 @@ test('fpsTierLabel distinguishes tier / legacy manual / auto', () => {
 
 test('desktop-stage listens to the tier event, migrates the legacy key and resyncs', () => {
   // The tier payload is routed through the shared applier.
-  assert.match(STAGE_SRC, /listen\('fatfish:\/\/fps', event => \{/)
-  assert.match(STAGE_SRC, /applyFpsPayload\(payload\)/)
+  assert.match(STAGE_TREE, /listen\('fatfish:\/\/fps', event => \{/)
+  assert.match(STAGE_TREE, /applyFpsPayload\(payload\)/)
   // Migration: remove (never write) the retired localStorage key, and say so.
-  assert.match(STAGE_SRC, /clearLegacyManualFps\(true\)/)
-  assert.match(STAGE_SRC, /removeItem\('fatfish\.manualFps'\)/)
-  assert.doesNotMatch(STAGE_SRC, /setItem\('fatfish\.manualFps'/)
-  assert.match(STAGE_SRC, /legacy fatfish\.manualFps/)
+  assert.match(STAGE_TREE, /clearLegacyManualFps\(true\)/)
+  assert.match(STAGE_TREE, /removeItem\('fatfish\.manualFps'\)/)
+  assert.doesNotMatch(STAGE_TREE, /setItem\('fatfish\.manualFps'/)
+  assert.match(STAGE_TREE, /legacy fatfish\.manualFps/)
   // The persisted tier arrives from both shell handshakes.
-  assert.match(STAGE_SRC, /applyFpsPayload\(\{ mode: 'tier', tier: state\.fpsTier \}\)/)
-  assert.match(STAGE_SRC, /applyFpsPayload\(\{ mode: 'tier', tier: result\.fpsTier \}\)/)
+  assert.match(STAGE_TREE, /applyFpsPayload\(\{ mode: 'tier', tier: state\.fpsTier \}\)/)
+  assert.match(STAGE_TREE, /applyFpsPayload\(\{ mode: 'tier', tier: result\.fpsTier \}\)/)
   // Listener before mount(): report_ready re-sends the tier, a later listener
   // would miss it (the restart-on-wrong-cap race).
-  const listenAt = STAGE_SRC.indexOf('await startFpsOverride()')
-  const mountAt = STAGE_SRC.indexOf('await mount()')
+  const listenAt = STAGE_ENTRY.indexOf('await startFpsOverride()')
+  const mountAt = STAGE_ENTRY.indexOf('await mount()')
   assert.ok(listenAt > 0 && mountAt > 0)
   assert.ok(listenAt < mountAt, 'startFpsOverride() must run before mount()')
   // Evidence: the tier label and the numeric cap are both mirrored on the page.
-  assert.match(STAGE_SRC, /dataset\.fatfishFps = String\(next\)/)
-  assert.match(STAGE_SRC, /dataset\.fatfishFpsTier = fpsTierLabel\(handle\)/)
+  assert.match(STAGE_TREE, /dataset\.fatfishFps = String\(next\)/)
+  assert.match(STAGE_TREE, /dataset\.fatfishFpsTier = fpsTierLabel\(handle\)/)
 })

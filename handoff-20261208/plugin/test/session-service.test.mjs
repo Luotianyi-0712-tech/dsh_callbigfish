@@ -13,9 +13,11 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+
+import { assertPrivate } from './_private.mjs'
 
 import {
   SESSION_API_TIMEOUT_MS,
@@ -81,6 +83,29 @@ function fakeController({ rows = [row('ses-a'), row('ses-b')], catalog = null } 
   }
 }
 
+/**
+ * node:test cancels a test when the event loop drains while its promise is
+ * pending. `runWithTimeout` unrefs its timer in production (a hung host must
+ * not hold the process open), so awaiting a deliberately hung list()/select()
+ * left only an unref'd handle and node:test called it "cancelled". The injected
+ * clock keeps its handle referenced; production defaults are untouched.
+ */
+function liveTimers() {
+  return {
+    setTimeout(callback, ms) {
+      const handle = setTimeout(callback, ms)
+      return {
+        handle,
+        // No-op: production's global timeout is unref'd, the test's is not.
+        unref() { return this },
+      }
+    },
+    clearTimeout(entry) {
+      if (entry && entry.handle) clearTimeout(entry.handle)
+    },
+  }
+}
+
 function makeService(overrides = {}) {
   const dir = overrides.dir || tempDir()
   const controller = overrides.controller || fakeController()
@@ -97,6 +122,7 @@ function makeService(overrides = {}) {
     logger: overrides.logger,
     now: overrides.now,
     cacheMs: overrides.cacheMs,
+    timers: overrides.timers ?? liveTimers(),
   })
   return {
     service,
@@ -155,7 +181,7 @@ test('bind persists the follow target without list(); current() fills in after a
     assert.equal(ctx.controller.calls.list, 0, 'bind must not call list()')
 
     assert.equal(existsSync(ctx.service.bindFile), true)
-    assert.equal(statSync(ctx.service.bindFile).mode & 0o777, 0o600)
+    assertPrivate(ctx.service.bindFile)
     const stored = JSON.parse(readFileSync(ctx.service.bindFile, 'utf8'))
     assert.equal(stored.sessionId, 'ses-a')
     assert.equal(stored.mode, 'pinned')
@@ -175,7 +201,10 @@ test('bind persists the follow target without list(); current() fills in after a
     assert.equal(fromDisk.bound, true)
     assert.equal(fromDisk.session.sessionId, 'ses-a')
     assert.equal(fromDisk.session.title, '修打包脚本')
-    assert.equal(fromDisk.degraded, true)
+    // Discovery is opt-in; a reopened service with no controller has no cache.
+    // That is the documented "discover-off" state, not an interface timeout.
+    assert.equal(fromDisk.degraded, false)
+    assert.equal(fromDisk.reason, 'discover-off')
     reopened.stop()
   } finally {
     ctx.cleanup()

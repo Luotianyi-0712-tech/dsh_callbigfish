@@ -183,6 +183,10 @@ function readBindFile(file) {
  * @param {string} [options.hostId] this host's identity for the payload
  * @param {Function} [options.now]
  * @param {number} [options.cacheMs]
+ * @param {object} [options.timers] injectable `{ setTimeout, clearTimeout }`
+ *   for the bounded host calls; defaults to the global timers. Production keeps
+ *   `unref()` (a hung host must not hold the process open), tests inject a
+ *   referenced clock so node:test does not see an "empty" event loop mid-call.
  * @param {object} [options.logger]
  */
 export function createSessionService({
@@ -196,6 +200,7 @@ export function createSessionService({
   discover = SESSION_DISCOVER_DEFAULT,
   circuitMs = discover ? SESSION_DISCOVER_CIRCUIT_MS : SESSION_CIRCUIT_MS,
   circuitAfter = discover ? SESSION_DISCOVER_CIRCUIT_AFTER : SESSION_CIRCUIT_AFTER,
+  timers = null,
   logger = null,
 } = {}) {
   const dir = resolveStateDir(stateDir)
@@ -204,6 +209,9 @@ export function createSessionService({
   const apiTimeout = Number.isFinite(callTimeoutMs) && callTimeoutMs >= 10 ? Math.floor(callTimeoutMs) : SESSION_API_TIMEOUT_MS
   const refreshDelay = Number.isFinite(refreshDelayMs) && refreshDelayMs >= 0 ? Math.floor(refreshDelayMs) : 250
   const openMs = Number.isFinite(circuitMs) && circuitMs > 0 ? Math.floor(circuitMs) : SESSION_CIRCUIT_MS
+  const clock = timers && typeof timers.setTimeout === 'function' && typeof timers.clearTimeout === 'function'
+    ? timers
+    : { setTimeout, clearTimeout }
   const discovery = discover === true
   const openAfter = Number.isInteger(circuitAfter) && circuitAfter > 0 ? circuitAfter : SESSION_CIRCUIT_AFTER
 
@@ -251,10 +259,10 @@ export function createSessionService({
       const finish = outcome => {
         if (settled) return
         settled = true
-        clearTimeout(timer)
+        clock.clearTimeout(timer)
         resolve(outcome)
       }
-      const timer = setTimeout(() => {
+      const timer = clock.setTimeout(() => {
         if (settled) return
         settled = true
         try { abort?.abort() } catch {}

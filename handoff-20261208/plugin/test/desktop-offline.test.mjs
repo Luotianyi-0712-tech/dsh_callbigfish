@@ -15,9 +15,6 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-
 import {
   OFFLINE_INFO,
   bootDesktop,
@@ -26,7 +23,13 @@ import {
   rewriteAssetUrl,
 } from '../src/desktop-stage.js'
 
-const STAGE_SRC = readFileSync(fileURLToPath(new URL('../src/desktop-stage.js', import.meta.url)), 'utf8')
+import { readSourceTree } from './_source-tree.mjs'
+
+// src/desktop-stage.js keeps the boot sequence; the helpers move to
+// src/desktop/**. Existence assertions read the tree, the offline-before-auth
+// ordering assertion reads the entry file (order must stay in the entry).
+const STAGE_ENTRY = readSourceTree(['src/desktop-stage.js']).text
+const STAGE_TREE = readSourceTree(['src/desktop-stage.js', 'src/desktop']).text
 
 function makeElement(id = '') {
   const listeners = new Map()
@@ -238,20 +241,20 @@ test('a missing bundled core shows 离线模型缺失 instead of a white page', 
 })
 
 test('desktop-stage keeps the offline branch before any host handshake', () => {
-  assert.match(STAGE_SRC, /if \(offlineMode\) \{/)
-  assert.match(STAGE_SRC, /await bootOffline\(\)/)
-  assert.match(STAGE_SRC, /const authed = await authenticateFromHash\(\)/)
-  const offlineAt = STAGE_SRC.indexOf('await bootOffline()')
-  const authAt = STAGE_SRC.indexOf('const authed = await authenticateFromHash()')
+  assert.match(STAGE_TREE, /if \(offlineMode\) \{/)
+  assert.match(STAGE_TREE, /await bootOffline\(\)/)
+  assert.match(STAGE_TREE, /const authed = await authenticateFromHash\(\)/)
+  const offlineAt = STAGE_ENTRY.indexOf('await bootOffline()')
+  const authAt = STAGE_ENTRY.indexOf('const authed = await authenticateFromHash()')
   assert.ok(offlineAt > 0 && authAt > 0 && offlineAt < authAt, 'offline returns before auth/info')
   // Interaction POSTs are local-only offline.
-  assert.match(STAGE_SRC, /R10 M6: the offline stage has no interaction route/)
+  assert.match(STAGE_TREE, /R10 M6: the offline stage has no interaction route/)
   // Bundled URLs reach the Stage and the core loader.
-  assert.match(STAGE_SRC, /modelUrl: offlineMode \? offlineConfig\.modelUrl : null/)
-  assert.match(STAGE_SRC, /coreUrl: offlineMode \? offlineConfig\.coreUrl : null/)
-  assert.match(STAGE_SRC, /loadCubismCore\(\{ win, doc, url: offlineConfig\.coreUrl \}\)/)
+  assert.match(STAGE_TREE, /modelUrl: offlineMode \? offlineConfig\.modelUrl : null/)
+  assert.match(STAGE_TREE, /coreUrl: offlineMode \? offlineConfig\.coreUrl : null/)
+  assert.match(STAGE_TREE, /loadCubismCore\(\{ win, doc, url: offlineConfig\.coreUrl \}\)/)
   // Offline copy + retry command.
-  assert.match(STAGE_SRC, /离线 · 等待 DSH 恢复/)
-  assert.match(STAGE_SRC, /safeInvoke\('retry_conn'\)/)
-  assert.match(STAGE_SRC, /离线模型缺失/)
+  assert.match(STAGE_TREE, /离线 · 等待 DSH 恢复/)
+  assert.match(STAGE_TREE, /safeInvoke\('retry_conn'\)/)
+  assert.match(STAGE_TREE, /离线模型缺失/)
 })

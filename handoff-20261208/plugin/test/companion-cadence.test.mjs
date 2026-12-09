@@ -17,7 +17,6 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 
 import { createCompanionPolicy } from '../src/companion/policy.js'
 import { createSceneState } from '../src/companion/scene-state.js'
@@ -29,6 +28,7 @@ import { planAct } from '../src/companion/voice/director.js'
 import { buildVoicePrompt } from '../src/companion/voice/prompt.js'
 import { createVoiceEngine } from '../src/companion/voice/index.js'
 import { createCueBus } from '../bridge/cue-bus.js'
+import { readSourceTree } from './_source-tree.mjs'
 
 const BASE = new Date(2026, 0, 1, 10, 0, 0).getTime() // 白天：默认安静时段之外
 // `createSessionBridge` 的默认 sessionId（config.session.sessionId 缺省时用它），
@@ -778,7 +778,7 @@ test('runtime：设置里的「说话间隔」接到策略与屏幕层（真 run
 })
 
 test('runtime：节拍心跳在启动时登记、停止时清理（接线回归）', () => {
-  const source = readFileSync(new URL('../src/companion/runtime.js', import.meta.url), 'utf8')
+  const source = readSourceTree(['src/companion/runtime.js']).text
   assert.match(source, /const CADENCE_TICK_MS = 1000/)
   assert.match(source, /session\?\.cadenceTick\?\.\(\)/)
   assert.match(source, /startCadenceTicker\(\)/)

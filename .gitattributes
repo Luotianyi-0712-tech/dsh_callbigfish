@@ -1,0 +1,32 @@
+# Keep the whole hand-off tree LF even when checked out on Windows.
+# (The worktree ships LF sources and the tests hash generated files.)
+* text=auto eol=lf
+
+# Binary assets: never convert or diff as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.bmp binary
+*.zip binary
+*.tgz binary
+*.tar binary
+*.gz binary
+*.7z binary
+*.rar binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.m4a binary
+*.flac binary
+*.mp4 binary
+*.webm binary
+*.mov binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.moc3 binary
+*.png.meta binary

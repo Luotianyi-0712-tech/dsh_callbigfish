@@ -10,8 +10,6 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 
 import {
   COMPACT_HEIGHT,
@@ -23,7 +21,12 @@ import {
   parseCompactEvent,
 } from '../src/desktop-stage.js'
 
-const STAGE_SRC = readFileSync(fileURLToPath(new URL('../src/desktop-stage.js', import.meta.url)), 'utf8')
+import { readSourceTree } from './_source-tree.mjs'
+
+// Existence guards read the split tree; the compact-bridge-before-mount()
+// ordering assertion still reads the entry file.
+const STAGE_ENTRY = readSourceTree(['src/desktop-stage.js']).text
+const STAGE_TREE = readSourceTree(['src/desktop-stage.js', 'src/desktop']).text
 
 test('parseCompactEvent reads the shell payload and ignores junk', () => {
   assert.equal(parseCompactEvent({ on: true, reason: 'fullscreen' }), true)
@@ -126,18 +129,18 @@ test('entering compact closes an open panel before shrinking the window', async 
 
 test('the desktop page listens for fatfish://compact and guards UI fits', () => {
   // Listener registered next to the other shell bridges, before mount().
-  assert.match(STAGE_SRC, /listen\('fatfish:\/\/compact'/)
-  assert.match(STAGE_SRC, /const on = parseCompactEvent\(payload\)/)
-  assert.match(STAGE_SRC, /void compact\.apply\(on\)/)
-  const listenAt = STAGE_SRC.indexOf('await startCompactBridge()')
-  const mountAt = STAGE_SRC.indexOf('await mount()')
+  assert.match(STAGE_TREE, /listen\('fatfish:\/\/compact'/)
+  assert.match(STAGE_TREE, /const on = parseCompactEvent\(payload\)/)
+  assert.match(STAGE_TREE, /void compact\.apply\(on\)/)
+  const listenAt = STAGE_ENTRY.indexOf('await startCompactBridge()')
+  const mountAt = STAGE_ENTRY.indexOf('await mount()')
   assert.ok(listenAt > 0 && mountAt > 0 && listenAt < mountAt, 'compact listener must exist before mount()')
   // Observability + poll fallback for shell-side/CDP toggles.
-  assert.match(STAGE_SRC, /dataset\.fatfishCompact = value/)
-  assert.match(STAGE_SRC, /dataset\.fatfishCompact = compact\.compact \? 'on' : 'off'/)
-  assert.match(STAGE_SRC, /state\.compact/)
-  assert.match(STAGE_SRC, /syncPanelFromShell\(state\.panelOpen\)/)
+  assert.match(STAGE_TREE, /dataset\.fatfishCompact = value/)
+  assert.match(STAGE_TREE, /dataset\.fatfishCompact = compact\.compact \? 'on' : 'off'/)
+  assert.match(STAGE_TREE, /state\.compact/)
+  assert.match(STAGE_TREE, /syncPanelFromShell\(state\.panelOpen\)/)
   // Compact owns the geometry: wheel and regular refits stay out of the way.
-  assert.match(STAGE_SRC, /if \(compact\.compact\) return null/)
-  assert.match(STAGE_SRC, /compact\.compact\) return/)
+  assert.match(STAGE_TREE, /if \(compact\.compact\) return null/)
+  assert.match(STAGE_TREE, /compact\.compact\) return/)
 })

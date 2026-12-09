@@ -19,9 +19,6 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-
 import {
   BUBBLE_MIN_VISIBLE_MS,
   COMPANION_POLL_INTERVAL_MS,
@@ -35,8 +32,11 @@ import {
   shouldRenderWebOverlay,
 } from '../src/client.js'
 
-const CLIENT_SRC = readFileSync(fileURLToPath(new URL('../src/client.js', import.meta.url)), 'utf8')
-const PANELS_SRC = readFileSync(fileURLToPath(new URL('../src/panels.js', import.meta.url)), 'utf8')
+import { readSourceTree } from './_source-tree.mjs'
+
+// Both files become facades / split directories: read the trees, not the files.
+const CLIENT_SRC = readSourceTree(['src/client.js', 'src/stage-app']).text
+const PANELS_SRC = readSourceTree(['src/panels.js', 'src/panels']).text
 
 const START = 1_000_000
 

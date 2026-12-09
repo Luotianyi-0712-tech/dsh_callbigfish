@@ -10,8 +10,6 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 
 import {
   CALL_FLOOR_MS,
@@ -65,18 +63,74 @@ import {
 } from '../src/companion-ui.js'
 import * as COMPANION_UI from '../src/companion-ui.js'
 
-const UI_SRC = readFileSync(fileURLToPath(new URL('../src/companion-ui.js', import.meta.url)), 'utf8')
-const CLIENT_SRC = readFileSync(fileURLToPath(new URL('../src/client.js', import.meta.url)), 'utf8')
-const ROUTES_SRC = readFileSync(fileURLToPath(new URL('../routes.js', import.meta.url)), 'utf8')
-const SESSION_SRC = readFileSync(fileURLToPath(new URL('../src/session-status.js', import.meta.url)), 'utf8')
+import { readSourceTree, sourceRegion } from './_source-tree.mjs'
+
+// companion-ui.js becomes a facade over src/companion/ui/, client.js a facade
+// over src/stage-app/ and routes.js one over src/host/. Reading the *trees* keeps
+// "this copy/testid appears once" assertions valid across a pure split.
+const UI_TREE = readSourceTree(['src/companion-ui.js', 'src/companion/ui'])
+const UI_SRC = UI_TREE.text
+const CLIENT_SRC = readSourceTree(['src/client.js', 'src/stage-app']).text
+const ROUTES_SRC = readSourceTree(['routes.js', 'src/host']).text
+const SESSION_SRC = readSourceTree(['src/session-status.js']).text
 
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u
-const CALL_PAGE_SRC = UI_SRC.slice(
-  UI_SRC.indexOf('export function CallPanelPage'),
-  UI_SRC.indexOf('export const SETTINGS_SECTION_IDS'),
-)
-const SETTINGS_PAGE_SRC = UI_SRC.slice(UI_SRC.indexOf('export function CompanionSettingsPage'))
+// Both pages move to src/companion/ui/pages/; sourceRegion() slices inside the
+// file that declares the function (and stops at the next export if the closing
+// marker moved to another module), so the page-scoped assertions stay scoped.
+const CALL_PAGE_SRC = sourceRegion(UI_TREE, 'export function CallPanelPage', 'export const SETTINGS_SECTION_IDS')
+const SETTINGS_PAGE_SRC = sourceRegion(UI_TREE, 'export function CompanionSettingsPage')
 
+/* ------------------------------------------------------------------ */
+/* Private components: render the real body without React              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * CallBar / EmptyCallState are module-private and React is null in Node, so the
+ * old test sliced CallBar out of the file and asserted byte order. That slice is
+ * meaningless once the component lives in another module. Instead, evaluate the
+ * real function body with a virtual `el()` factory: assertions then check the
+ * element tree CallBar would render.
+ */
+function renderPrivateComponent(name, endMarker, props) {
+  const region = sourceRegion(UI_TREE, 'function ' + name + '(', endMarker)
+  const stub = () => undefined
+  Object.defineProperties(stub, {
+    toString: { value: () => '' },
+    valueOf: { value: () => '' },
+  })
+  const scope = new Proxy(Object.create(null), {
+    has: () => true,
+    get(target, key) {
+      if (key === Symbol.unscopables) return undefined
+      if (key === 'el') {
+        return (type, attrs, ...children) => ({ type, props: attrs || {}, children: children.flat(Infinity) })
+      }
+      if (key === 'undefined') return undefined
+      if (typeof key === 'string' && key in globalThis) return globalThis[key]
+      return stub
+    },
+  })
+  const factory = new Function('scope', 'with (scope) { return (' + region + ') }')
+  return factory(scope)(props)
+}
+
+function collectElements(node, out = []) {
+  if (!node || typeof node !== 'object') return out
+  if (Array.isArray(node)) {
+    for (const child of node) collectElements(child, out)
+    return out
+  }
+  if (node.type !== undefined) {
+    out.push(node)
+    for (const child of node.children || []) collectElements(child, out)
+  }
+  return out
+}
+
+function elementsWithTestId(tree, testId) {
+  return collectElements(tree).filter(node => node.props && node.props['data-testid'] === testId)
+}
 function status(overrides = {}) {
   return {
     status: 'ok',
@@ -153,10 +207,7 @@ test('侧边栏镜头图标仍是内联 SVG；大肥鱼本体改成系统 🐳',
   assert.match(WHALE_EMOJI_FONT, /Segoe UI Emoji/)
   assert.match(WHALE_EMOJI_FONT, /Noto Color Emoji/)
   assert.match(WHALE_EMOJI_FONT, /sans-serif$/)
-  const whaleMark = UI_SRC.slice(
-    UI_SRC.indexOf('export function WhaleMark'),
-    UI_SRC.indexOf('/*', UI_SRC.indexOf('export function WhaleMark') + 10),
-  )
+  const whaleMark = sourceRegion(UI_TREE, 'export function WhaleMark', (text, start) => text.indexOf('/*', start + 10))
   assert.match(whaleMark, /el\('span'/)
   assert.match(whaleMark, /WHALE_GLYPH/)
   assert.match(whaleMark, /fontSize: size/)
@@ -170,20 +221,14 @@ test('侧边栏镜头图标仍是内联 SVG；大肥鱼本体改成系统 🐳',
   assert.match(UI_SRC, /el\(WhaleMark, \{ size: 11, color: TOKENS\.signal \}\)/)
 
   // CallPanelIcon 组件本体只画 SVG + 状态点，不再用 🐟/📞 当图标。
-  const panelIcon = UI_SRC.slice(
-    UI_SRC.indexOf('export function CallPanelIcon'),
-    UI_SRC.indexOf('export function CompanionSettingsIcon'),
-  )
+  const panelIcon = sourceRegion(UI_TREE, 'export function CallPanelIcon', 'export function CompanionSettingsIcon')
   assert.match(panelIcon, /VideoCallIcon/)
   assert.match(panelIcon, /data-fatfish-dot/)
   assert.ok(!panelIcon.includes('🐟'))
   assert.ok(!panelIcon.includes('📞'))
   assert.ok(!EMOJI.test(panelIcon))
   // 设置页图标同样走 SVG。
-  const settingsIcon = UI_SRC.slice(
-    UI_SRC.indexOf('export function CompanionSettingsIcon'),
-    UI_SRC.indexOf('/* ------------------------------------------------------------------ */\n/* P3-A · extension token row'),
-  )
+  const settingsIcon = sourceRegion(UI_TREE, 'export function CompanionSettingsIcon', 'P3-A · extension token row')
   assert.match(settingsIcon, /SettingsIcon/)
   assert.ok(!EMOJI.test(settingsIcon))
   // stroke 属性在渲染器里统一成 round cap/join。
@@ -322,7 +367,8 @@ test('状态文案 / 历史行 / 桌面按钮沿用宿主状态', () => {
 /* ------------------------------------------------------------------ */
 
 test('通话页自动开呼、零设置、未绑定给鲸鱼空态', () => {
-  assert.ok(CALL_PAGE_SRC.includes('export function CallPanelPage'))
+  // 真实导出锚点（比源码字面量更强：门面/分文件后仍成立）
+  assert.equal(typeof COMPANION_UI.CallPanelPage, 'function', 'CallPanelPage is exported')
   assert.match(CALL_PAGE_SRC, /poll\.startCall\(\)/)
   assert.match(CALL_PAGE_SRC, /status\.bound !== true/)
   assert.match(UI_SRC, /正在接通 大肥鱼…/)
@@ -404,10 +450,31 @@ test('通话 UI 只在这个对话框里：没有全局 HUD、没有悬浮卡、
 test('「打开会话」只在接通后出现，失败要有一句提示', () => {
   assert.match(CALL_PAGE_SRC, /打开会话失败/)
   assert.match(CALL_PAGE_SRC, /live2d-call-open-error/)
-  // CallBar 里按钮挂在 live 分支下
-  const bar = UI_SRC.slice(UI_SRC.indexOf('function CallBar'), UI_SRC.indexOf('function EmptyCallState'))
-  assert.match(bar, /live\n\s*\? el\('button', \{\s*type: 'button',\s*'data-testid': 'live2d-call-open'/)
-  assert.ok(bar.indexOf("'data-testid': 'live2d-call-open'") > bar.indexOf('live'))
+  // CallBar 里按钮挂在 live 分支下：直接渲染（虚拟 element tree）看按钮出现与顺序。
+  const liveBar = renderPrivateComponent('CallBar', 'function EmptyCallState', {
+    status: status({ call: { state: 'active', since: 1_000_000, durationMs: 0, sessionId: 'ses-a' } }),
+    phase: 'live',
+    busy: '',
+    line: '她在听。',
+    onHangup() {},
+    onOpenConversation() {},
+    onRedial() {},
+  })
+  assert.equal(elementsWithTestId(liveBar, 'live2d-call-open').length, 1, 'live: 打开会话 button exists')
+  const rendered = collectElements(liveBar)
+  const openIndex = rendered.findIndex(node => node.props && node.props['data-testid'] === 'live2d-call-open')
+  const hangupIndex = rendered.findIndex(node => node.props && node.props['data-testid'] === 'live2d-call-hangup')
+  assert.ok(openIndex > hangupIndex, '打开会话 comes after 挂断 in the live action row')
+  const connectingBar = renderPrivateComponent('CallBar', 'function EmptyCallState', {
+    status: status({ call: { state: 'idle', since: null, durationMs: 0, sessionId: null } }),
+    phase: 'connecting',
+    busy: '',
+    line: '',
+    onHangup() {},
+    onOpenConversation() {},
+    onRedial() {},
+  })
+  assert.equal(elementsWithTestId(connectingBar, 'live2d-call-open').length, 0, 'connecting: no 打开会话 button')
 })
 
 /* ------------------------------------------------------------------ */
@@ -521,7 +588,7 @@ test('设置页分区顺序：会话 → 模型 → 说话 → 看屏幕 → 配
   assert.deepEqual([...SETTINGS_SECTION_IDS], ['session', 'model', 'speech', 'screen', 'pairing', 'token', 'records'])
   assert.ok(SETTINGS_SECTION_IDS.indexOf('speech') < SETTINGS_SECTION_IDS.indexOf('screen'))
   assert.ok(SETTINGS_SECTION_IDS.indexOf('model') < SETTINGS_SECTION_IDS.indexOf('speech'))
-  assert.match(UI_SRC, /export function CompanionSettingsPage/)
+  assert.equal(typeof COMPANION_UI.CompanionSettingsPage, 'function', 'CompanionSettingsPage is exported')
   for (const id of SETTINGS_SECTION_IDS) {
     assert.match(UI_SRC, new RegExp(`'data-section': '${id}'|\\{ id: '${id}',`), `missing section ${id}`)
   }
@@ -532,7 +599,7 @@ test('设置页分区顺序：会话 → 模型 → 说话 → 看屏幕 → 配
   assert.match(UI_SRC, /她的家（固定）/)
   assert.match(UI_SRC, /live2d-settings-candidates/)
   // 模型分区可自选：provider/model 下拉 + 思考强度 + 改回跟随配置。
-  const modelSection = UI_SRC.slice(UI_SRC.indexOf('function ModelSection'), UI_SRC.indexOf('function RecordsSection'))
+  const modelSection = sourceRegion(UI_TREE, 'function ModelSection', 'function RecordsSection')
   assert.match(modelSection, /el\('select'/)
   assert.match(modelSection, /live2d-settings-model/)
   assert.match(modelSection, /live2d-settings-effort/)

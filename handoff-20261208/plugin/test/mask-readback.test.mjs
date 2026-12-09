@@ -10,9 +10,10 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 
-const src = readFileSync(new URL('../src/renderer.js', import.meta.url), 'utf8')
+import { readSourceTree } from './_source-tree.mjs'
+
+const src = readSourceTree(['src/renderer.js']).text
 const start = src.indexOf('getAlphaMask(force = false)')
 const end = src.indexOf('getRegionAt(', start)
 const body = src.slice(start, end)
