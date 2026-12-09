@@ -342,3 +342,56 @@ Web：真 Chrome + 真点击 + 4 图 PASS。桌面：只验“桌面页在 Chrom
     Get-ChildItem E:\root\backups\live2d-fatfish\20261209-precleanup
 
 > 本报告只新增 docs/2026-12-09-acceptance-final.md，未改任何源码/测试/脚本，未 commit。
+
+---
+
+## 复核（F-1 / F-2 修复后，2026-12-09 19:24）
+
+> 复核人：accept-final（同一独立验收员）；复核对象：修复提交 260ee29（壳 patch 令牌打码 + H19 DSH_STATE_DIR/DSH_HOME 适配），以及其后的文档提交 c3c0969 / 5aa0ee6；最终复核 HEAD 5aa0ee6。
+> 复核只读代码/证据并跑命令，未改代码；本段追加在报告末尾，**总体判定以本段为准**（覆盖 §0 的“暂不放行”）。
+
+### R1. F-1 修复：patch 不再含真实 token —— PASS
+
+- 修复提交 260ee29 把 docs/2026-12-09-shell-changes.patch:1411 的 URL 改为 `token=<REDACTED>`；diff 只有这一处。
+- `git grep -n -E 'token=[A-Za-z0-9_-]{20,}' -- docs` → 无输出、exit 1（0 命中）。
+- 全仓同模式复核：`git grep -n -E 'token=[A-Za-z0-9_-]{20,}' HEAD` → 无输出、exit 1（0 命中）；其余 `token=` 均为 `<token>` 占位或 `config/none`。
+- 说明：被删的生产源码 tools/chat-e2e.ps1 本来已参数化（只留 `<token>` 示例）；此前泄露只在交付 patch 文本，现已消除。**建议仍按安全惯例轮换该历史 token**（它仍存在于 pre-cleanup 的历史提交 16aa4ee 中；本次修复不改变 git 历史）。
+
+### R2. F-2 修复：H19 状态目录 —— PASS（代码 + 测试 + 实测）
+
+- 代码：src/host/desktop-settings.js 新增 `defaultStateDir(profile)`：
+  - `DSH_STATE_DIR` 优先（作为 state 根，拼接 `live2d-fatfish/<profile>`）
+  - 其次 `DSH_HOME/state/live2d-fatfish/<profile>`
+  - 最后 `~/.dsh/state/live2d-fatfish/<profile>`
+  - 显式 `desktop.stateDir` 仍然最高优先。
+- 测试：test/desktop-routes.test.mjs 新增 `H19: the default state dir follows DSH_STATE_DIR / DSH_HOME`，覆盖默认值、仅 DSH_HOME、DSH_STATE_DIR 覆盖 DSH_HOME、显式 stateDir 优先四种情况，并保存/恢复 env。
+- 实测（临时脚本在 %TEMP%，不改工作树）：
+
+    default                                  -> C:\Users\luo\.dsh\state\live2d-fatfish\web
+    DSH_HOME=E:\tmp\dsh-home-test            -> E:\tmp\dsh-home-test\state\live2d-fatfish\web
+    DSH_STATE_DIR=E:\tmp\dsh-state-test      -> E:\tmp\dsh-state-test\live2d-fatfish\web
+    DSH_HOME + DSH_STATE_DIR                -> E:\tmp\dsh-state-test\live2d-fatfish\web（DSH_STATE_DIR 优先）
+
+- 与重审核 H19 的建议一致；默认安装行为不变，显式配置语义正确。
+
+### R3. 回归 —— PASS
+
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| 单文件 H19/路由 | `node --test test/desktop-routes.test.mjs` | **19/19 pass**，0 fail（exit 0） |
+| 全量测试 | `node scripts/test-all.mjs` | **68/68** test files，15,889 ms（exit 0） |
+| 护栏 | `npm run check` | PASS：reachability 184/8 入口/0 unresolved；hardcodes 269 文件 0 命中；op 4/4（exit 0） |
+| token | `git grep -n -E 'token=[A-Za-z0-9_-]{20,}' -- docs` | 0 命中（exit 1） |
+
+未重跑：UI harness（本次只改 host 默认状态目录 + 交付 patch/测试，不碰 Web UI；沿用 20261209-1839 与 20261209-1859 两次 PASS 证据）、壳 cargo（shell 未改）。Tauri 壳运行时仍为未验（状态同 §2.3）。
+
+### R4. 复核后总体结论
+
+**修复后 PASS，可交用户审核。** F-1、F-2 均已修复并有可复现证据；68/68、npm run check、desktop-routes 19/19 全绿；无新增代码风险。
+
+交付前仍建议（不阻塞验收）：
+1. 轮换历史 token（git 历史仍含 16aa4ee 的旧值；本次只是不再随交付 patch 泄露）。
+2. delivery/current-state 的 HEAD/提交数/W1 行数口径已由 c3c0969/5aa0ee6 更新；复核收尾时工作树只剩本报告（已收进提交，本次追加复核段后为未提交修改）。
+3. 用户审核通过前仍不要部署：用户 web profile、E:\apps\FatFish 旧 exe、扩展均未更新。
+
+> 复核段由同一验收员追加；未改任何源码/测试/脚本，未 commit。
