@@ -115,6 +115,14 @@ function createServices(ctx, config) {
         dir: voiceDir,
         provider: configString(voiceConfig.provider) || undefined,
         generatedDir: configString(voiceConfig.generatedDir) || undefined,
+        // W5b: these five used to be reachable only through environment
+        // variables (`VOICE_SAPI_HOST`…) — a config file can now say the same.
+        sapiHost: configString(voiceConfig.sapiHost) || undefined,
+        sapiWorkDir: configString(voiceConfig.sapiWorkDir) || undefined,
+        sapiVoice: configString(voiceConfig.sapiVoice) || undefined,
+        edgeVoice: configString(voiceConfig.edgeVoice) || undefined,
+        // H29: one companion language for voice/SSML (explicit > $LANG > Intl).
+        language: configString(voiceConfig.language) || configString(config.companion?.language) || undefined,
         logger,
       })
       logger?.info?.(`live2d-fatfish: voice assets at ${voiceDir}`)
@@ -135,7 +143,8 @@ function createServices(ctx, config) {
         lang: ocr.lang || undefined,
         timeoutMs: Number.isFinite(ocr.timeoutMs) ? ocr.timeoutMs : undefined,
         cachePath: configString(ocr.cachePath) || undefined,
-        roots: Array.isArray(ocr.roots) ? ocr.roots.filter(Boolean) : undefined,
+        // W5a removed the `roots` search path (H15); passing it was dead config.
+        language: configString(config.companion?.language) || undefined,
         logger: typeof logger?.debug === 'function' ? (...args) => logger.debug(...args) : undefined,
       })
     } catch (error) {

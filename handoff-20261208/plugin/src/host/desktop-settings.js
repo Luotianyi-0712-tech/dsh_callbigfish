@@ -3,6 +3,7 @@
  */
 import os from 'node:os'
 import path from 'node:path'
+import { STAGE_MAX_RENDER_DPR } from '../../shared/protocol.js'
 import { FONT_STACK } from '../../shared/typography.js'
 import { resolvePresenceFile } from '../../bridge/presence.js'
 import { MODEL_FILE } from './model-assets.js'
@@ -26,6 +27,25 @@ const MISSING_STAGE_PAGE = `<!doctype html>
 
 function desktopString(value, fallback = null) {
   return typeof value === 'string' && value.trim() ? value.trim() : fallback
+}
+
+function stageValue(config) {
+  return config && config.stage && typeof config.stage === 'object' && !Array.isArray(config.stage)
+    ? config.stage
+    : null
+}
+
+function renderValue(config) {
+  return config && config.render && typeof config.render === 'object' && !Array.isArray(config.render)
+    ? config.render
+    : null
+}
+
+/** H6: 1..4 device px per CSS px; anything else falls back to the contract. */
+function normalizeRenderDpr(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return STAGE_MAX_RENDER_DPR
+  return Math.min(4, Math.max(1, n))
 }
 
 /** Normalise `config.desktop` (+ the model fields it reuses) once per boot. */
@@ -66,6 +86,11 @@ export function desktopSettings(config = {}) {
     modelDir: desktopString(config.modelDir),
     modelFile: desktopString(config.modelFile) || MODEL_FILE,
     corePath: desktopString(config.corePath),
+    // H6: canvas resolution cap (device px per CSS px). `stage.maxRenderDpr`,
+    // then `render.maxDpr`, then the shared contract default (2).
+    maxRenderDpr: normalizeRenderDpr(
+      stageValue(config)?.maxRenderDpr ?? renderValue(config)?.maxDpr,
+    ),
   }
 }
 

@@ -26,6 +26,107 @@ export const PROTOCOL_VERSION = 1
  */
 export const MASK_INTERVAL_MS = 250
 
+/* ------------------------------------------------------------------ */
+/* stage geometry contract (CSS px)                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The desktop stage's frozen window box at scale 1 (CSS px). One source for
+ * three consumers that used to disagree (H1: 640x900 page / 640x800 shell /
+ * 720x900 tauri.conf):
+ *
+ *   - the desktop page sizes the window   (`desktopFitSize`),
+ *   - the Tauri shell bootstraps it        (`stage.rs`, `core/src/state.rs`),
+ *   - the packaged initial window          (`tauri.conf.json`).
+ *
+ * The Rust mirrors are `stage::BASE_WIDTH_CSS` / `stage::BASE_HEIGHT_CSS`; both
+ * sides have a unit test that pins the same numbers.
+ */
+export const STAGE_BASE_WIDTH = 640
+export const STAGE_BASE_HEIGHT = 800
+
+/** Stage scale band. `STAGE_SCALE_MAX` is the *hard* cap; the desktop page
+ * derives a lower per-screen cap (`maxStageScaleForWork`) so the window can
+ * never be taller than the work area (H2). */
+export const STAGE_SCALE_MIN = 0.6
+export const STAGE_SCALE_MAX = 1.8
+export const STAGE_SCALE_STEP = 0.1
+
+/** How much of the character must stay inside the work area when clamped
+ * (shell `clamp_rect`, Web stage `clampPosition`). */
+export const STAGE_MIN_VISIBLE = 64
+/** Inset from the browser viewport edge for the Web stage box/bubble. */
+export const STAGE_EDGE_MARGIN = 24
+
+/** Compact (picture-in-picture) window height as a share of the work area,
+ * clamped to [min,max] scales of the base box (H3). */
+export const STAGE_COMPACT_RATIO = 0.32
+export const STAGE_COMPACT_MIN_SCALE = 0.3
+export const STAGE_COMPACT_MAX_SCALE = 0.6
+
+/** Canvas resolution cap (device pixels per CSS px). Above this the renderer
+ * draws at the cap and the compositor upscales; 2 was a literal (H6). */
+export const STAGE_MAX_RENDER_DPR = 2
+
+/** Quantisation step for a derived scale (keeps the wheel grid at 0.1). */
+export const STAGE_SCALE_QUANTUM = 0.05
+
+/**
+ * Fold a scale into [min, max]; a non-finite value becomes 1 (the neutral
+ * scale). `max` is the *effective* cap — the desktop page passes the per-screen
+ * value from `maxStageScaleForWork`.
+ */
+export function clampStageScale(value, {
+  min = STAGE_SCALE_MIN,
+  max = STAGE_SCALE_MAX,
+} = {}) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return 1
+  const hi = Number.isFinite(max) && max > 0 ? max : STAGE_SCALE_MAX
+  const lo = Number.isFinite(min) && min > 0 ? Math.min(min, hi) : STAGE_SCALE_MIN
+  return Math.min(hi, Math.max(lo, n))
+}
+
+/**
+ * The largest scale whose window still fits the work area's height (H2).
+ *
+ * `workHeightCss` is the work area height in CSS px (physical / device scale
+ * factor). The result is floored to `quantum` so a derived cap is a stable,
+ * human-scale number, and never drops below `min` (a screen shorter than
+ * `min * base` cannot be served better — the window then matches the screen
+ * and the shell clamps the overflow).
+ *
+ * 1080p @150% (work 693 CSS) -> 0.85 ; 2560x1600 @150% (1019) -> 1.25.
+ */
+export function maxStageScaleForWork(workHeightCss, {
+  baseHeight = STAGE_BASE_HEIGHT,
+  min = STAGE_SCALE_MIN,
+  max = STAGE_SCALE_MAX,
+  quantum = STAGE_SCALE_QUANTUM,
+} = {}) {
+  const height = Number(workHeightCss)
+  if (!Number.isFinite(height) || height <= 0 || !(baseHeight > 0)) return max
+  const raw = height / baseHeight
+  const capped = Math.min(max, raw)
+  const stepped = Math.floor(capped / quantum + 1e-9) * quantum
+  const rounded = Math.round(stepped * 100) / 100
+  return Math.min(max, Math.max(min, rounded))
+}
+
+/** Compact scale for a work area height (H3: same visual weight on every
+ * screen instead of a fixed 220x300 box). */
+export function compactScaleForWork(workHeightCss, {
+  baseHeight = STAGE_BASE_HEIGHT,
+  ratio = STAGE_COMPACT_RATIO,
+  min = STAGE_COMPACT_MIN_SCALE,
+  max = STAGE_COMPACT_MAX_SCALE,
+} = {}) {
+  const height = Number(workHeightCss)
+  if (!Number.isFinite(height) || height <= 0) return min
+  const raw = (height * ratio) / baseHeight
+  return Math.min(max, Math.max(min, Math.round(raw * 100) / 100))
+}
+
 /** Event names of protocol v1. Frozen: rename only with a version bump. */
 export const EVENTS = Object.freeze({
   hello: 'hello',

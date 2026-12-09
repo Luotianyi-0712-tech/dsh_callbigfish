@@ -92,9 +92,11 @@ export function defaultPresenceFile({
   // POSIX branches always join with POSIX semantics: this function advertises
   // the *target* platform's layout, so calling it from a Windows test for
   // `platform: 'linux'` must not produce backslashes.
-  if (platform === 'darwin') {
-    return path.posix.join(home, 'Library', 'Application Support', 'dsh', 'fatfish-presence.json')
-  }
+  //
+  // H21: macOS used `~/Library/Application Support/dsh` here while the shell
+  // reads `$XDG_STATE_HOME` / `~/.local/state` — two files, two truths. Non-
+  // Windows now has ONE rule (`paths.rs::local_state_dir`), so the heartbeat is
+  // discoverable on macOS too.
   const xdg = typeof env?.XDG_STATE_HOME === 'string' ? env.XDG_STATE_HOME.trim() : ''
   const stateRoot = xdg && path.posix.isAbsolute(xdg) ? xdg : path.posix.join(home, '.local', 'state')
   return path.posix.join(stateRoot, 'dsh', 'fatfish-presence.json')

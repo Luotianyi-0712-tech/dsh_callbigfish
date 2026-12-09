@@ -10,11 +10,13 @@
  */
 import assert from 'node:assert/strict'
 
+import os from 'node:os'
+
 import { createCueBus } from '../bridge/cue-bus.js'
 import { createCompanionPolicy } from '../src/companion/policy.js'
 import { createSceneState } from '../src/companion/scene-state.js'
 import { createObservation } from '../src/companion/observation.js'
-import { createSessionBridge } from '../src/companion/session-bridge.js'
+import { createSessionBridge, resolveSessionCwd } from '../src/companion/session-bridge.js'
 
 let passed = 0
 const failures = []
@@ -303,7 +305,8 @@ await test('resume failure warns and creates a fresh session once', async () => 
   assert.equal(h.calls.resume.length, 1)
   assert.equal(h.calls.create.length, 1)
   assert.equal(h.calls.create[0].sessionId, SESSION_ID)
-  assert.equal(h.calls.create[0].meta.cwd, '/home/luo/dsh')
+  // W5b: no author path in the default config — her home is the user's home.
+  assert.equal(h.calls.create[0].meta.cwd, os.homedir())
   assert.ok(
     h.logger.warns.some(entry => entry.message === 'companion resume failed; creating a new session'),
     'resume failure must be logged with the frozen warning text',
@@ -732,7 +735,7 @@ await test('B1: a started Session joins the Workspace at session.cwd', async () 
     },
   }
   const h = await startedHarness({ workspaces })
-  assert.deepEqual(calls, [{ dir: '/home/luo/dsh', id: SESSION_ID }])
+  assert.deepEqual(calls, [{ dir: os.homedir(), id: SESSION_ID }])
   assert.equal(h.bridge.snapshot().workspace.attached, true)
 })
 
@@ -757,8 +760,27 @@ await test('B1: a late Workspace service is picked up by a later joinWorkspace()
   }
   const joined = await h.bridge.joinWorkspace()
   assert.deepEqual(joined, { ok: true })
-  assert.deepEqual(calls, [{ dir: '/home/luo/dsh', id: SESSION_ID }])
+  assert.deepEqual(calls, [{ dir: os.homedir(), id: SESSION_ID }])
   assert.equal(h.bridge.snapshot().workspace.attached, true)
+})
+
+await test('W5b: her home directory is the user home unless `companion.session.cwd` says otherwise', async () => {
+  // Pure resolver: no author path, config wins, no home -> null (not '/').
+  assert.equal(resolveSessionCwd(''), os.homedir())
+  assert.equal(resolveSessionCwd('   '), os.homedir())
+  assert.equal(resolveSessionCwd('/srv/her-home'), '/srv/her-home')
+  assert.equal(resolveSessionCwd(undefined, { homedir: () => '' }), null)
+  assert.equal(resolveSessionCwd(null, { homedir: () => { throw new Error('no home') } }), null)
+  // End to end: the created session and its workspace both use that path.
+  const calls = []
+  const workspaces = {
+    async resolveByPath(dir) { return { path: dir, async attachSession(id) { calls.push({ dir, id }) } } },
+  }
+  const fake = fakeAgents()
+  fake.state.resumeError = new Error('no saved session') // force the create path
+  const h = await startedHarness({ agents: fake, workspaces, config: { session: { enabled: true, cwd: '/srv/her-home' } } })
+  assert.equal(h.calls.create[0].meta.cwd, '/srv/her-home')
+  assert.deepEqual(calls, [{ dir: '/srv/her-home', id: SESSION_ID }])
 })
 
 await test('B2: human mode appends one completed turn and never re-speaks it', async () => {

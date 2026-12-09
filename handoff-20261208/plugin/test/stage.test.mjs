@@ -5,7 +5,7 @@
  *
  * N4A coverage (kept, 18 cases):
  *  - zoom is clamped to 0.6–2.2 and wheel direction is right,
- *  - a drag always leaves >= 48 px of the character inside the viewport,
+ *  - a drag always leaves >= 64 px of the character inside the viewport (H4),
  *  - alpha-mask hit testing is transparent-pixel exact (with a 3x3 edge
  *    tolerance) and maps screen space -> mask space correctly,
  *  - gaze maps 9/9 screen directions without inversion and clamps at edges,
@@ -38,6 +38,7 @@ import {
   parseStageState, serializeStageState, stageTransformStyle, STAGE_LIMITS,
   STAGE_SHELL_STYLE, STAGE_STORAGE_KEY,
   regionAt, dampGaze, createTapTracker, useTapInteraction, useGaze,
+  screenWorkArea, effectiveViewport,
   useHeadStroke, useHoverZone, isPrimaryTapPointer, isStrokePointer, STROKE_ZONES,
   TAP_MOVE_THRESHOLD, TAP_MAX_DURATION_MS,
 } from '../src/stage.js'
@@ -77,53 +78,121 @@ const rectOf = (x, y, opts) => {
 
 /* ---------------- zoom ---------------- */
 
-test('clampScale bounds 0.6–2.2 and rejects NaN', () => {
+test('clampScale bounds 0.6–1.8 and rejects NaN (H4: shared contract)', () => {
   assert.equal(clampScale(0.1), 0.6)
-  assert.equal(clampScale(9), 2.2)
+  assert.equal(clampScale(9), 1.8)
   assert.equal(clampScale(1.4), 1.4)
   assert.equal(clampScale('1.25'), 1.25)
   assert.equal(clampScale(NaN), 1)
+  // One band for both surfaces (`shared/protocol.js`); the Web side used to
+  // allow 2.2 while the shell folded at 1.8.
   assert.equal(STAGE_LIMITS.SCALE_MIN, 0.6)
-  assert.equal(STAGE_LIMITS.SCALE_MAX, 2.2)
+  assert.equal(STAGE_LIMITS.SCALE_MAX, 1.8)
+  assert.equal(STAGE_LIMITS.MIN_VISIBLE, 64)
+  assert.equal(STAGE_LIMITS.EDGE_MARGIN, 24)
 })
 
 test('nextScale: wheel up zooms in, wheel down zooms out, both clamp', () => {
   assert.equal(nextScale(1, 0), 1)
   assert.ok(nextScale(1, -100) > 1)
   assert.ok(nextScale(1, 100) < 1)
-  assert.equal(nextScale(2.2, -10000), 2.2)
+  assert.equal(nextScale(1.8, -10000), 1.8)
   assert.equal(nextScale(0.6, 10000), 0.6)
 })
 
-/* ---------------- clampPosition: >=48px visible ---------------- */
+/* ---------------- clampPosition: >=64px visible (H4) ---------------- */
 
 const base = { viewportWidth: 1000, viewportHeight: 800, width: 300, height: 500, scale: 1 }
 
-test('clampPosition keeps >=48px visible on all four edges', () => {
+test('clampPosition keeps >=64px visible on all four edges', () => {
   const big = clampPosition(9999, 9999, base)
   let r = rectOf(big.x, big.y, base)
-  assert.ok(r.left <= 1000 - 48 + 0.001, `left edge: ${r.left}`)
-  assert.ok(r.top <= 800 - 48 + 0.001, `top edge: ${r.top}`)
+  assert.ok(r.left <= 1000 - 64 + 0.001, `left edge: ${r.left}`)
+  assert.ok(r.top <= 800 - 64 + 0.001, `top edge: ${r.top}`)
 
   const small = clampPosition(-9999, -9999, base)
   r = rectOf(small.x, small.y, base)
-  assert.ok(r.right >= 48 - 0.001, `right edge: ${r.right}`)
-  assert.ok(r.bottom >= 48 - 0.001, `bottom edge: ${r.bottom}`)
+  assert.ok(r.right >= 64 - 0.001, `right edge: ${r.right}`)
+  assert.ok(r.bottom >= 64 - 0.001, `bottom edge: ${r.bottom}`)
+  // H4: the Web stage used 48 while the shell clamped at 64.
+  assert.equal(STAGE_LIMITS.MIN_VISIBLE, 64)
 })
 
 test('clampPosition accounts for scale (bigger character can travel further)', () => {
   const at1 = clampPosition(9999, 9999, { ...base, scale: 1 })
   const at2 = clampPosition(9999, 9999, { ...base, scale: 2 })
-  assert.ok(at2.x > at1.x, 'a wider character keeps 48px visible after a longer rightward travel')
+  assert.ok(at2.x > at1.x, 'a wider character keeps 64px visible after a longer rightward travel')
   const r = rectOf(at2.x, at2.y, { ...base, scale: 2 })
-  assert.ok(r.left <= 1000 - 48 + 0.001, `left edge: ${r.left}`)
+  assert.ok(r.left <= 1000 - 64 + 0.001, `left edge: ${r.left}`)
   assert.ok(r.right > 1000, 'the rest of the character may hang off-screen (shell clips it)')
 })
 
 test('clampPosition is stable inside the viewport and survives tiny viewports', () => {
   assert.deepEqual(clampPosition(0, 0, base), { x: 0, y: 0 })
-  const tiny = clampPosition(500, 500, { viewportWidth: 100, viewportHeight: 100, width: 300, height: 500, scale: 2.2 })
+  const tiny = clampPosition(500, 500, { viewportWidth: 100, viewportHeight: 100, width: 300, height: 500, scale: 1.8 })
   assert.ok(Number.isFinite(tiny.x) && Number.isFinite(tiny.y))
+})
+
+/* ---------------- H7: the browser window's screen slice ---------------- */
+
+test('screenWorkArea reads window.screen and tolerates junk', () => {
+  assert.deepEqual(screenWorkArea({ screen: { availLeft: 0, availTop: 0, availWidth: 1707, availHeight: 1019 } }), {
+    available: true, x: 0, y: 0, width: 1707, height: 1019,
+  })
+  // A secondary monitor left of / above the primary has negative origin.
+  assert.deepEqual(screenWorkArea({ screen: { availLeft: -1920, availTop: -200, availWidth: 1920, availHeight: 1040 } }), {
+    available: true, x: -1920, y: -200, width: 1920, height: 1040,
+  })
+  // Missing avail* falls back to width/height; missing screen is 'unknown'.
+  assert.deepEqual(screenWorkArea({ screen: { width: 1280, height: 720 } }), {
+    available: true, x: 0, y: 0, width: 1280, height: 720,
+  })
+  assert.equal(screenWorkArea({}).available, false)
+  assert.equal(screenWorkArea({ screen: {} }).available, false)
+  assert.equal(screenWorkArea(null).available, false)
+})
+
+test('effectiveViewport is the on-screen slice of the viewport (H7)', () => {
+  // A 1280x800 window whose left 200 px is off the left screen edge.
+  const win = {
+    innerWidth: 1280, innerHeight: 760,
+    outerWidth: 1296, outerHeight: 800,
+    screenX: -200, screenY: 40,
+    screen: { availLeft: 0, availTop: 0, availWidth: 1707, availHeight: 1019 },
+  }
+  const view = effectiveViewport(win)
+  assert.equal(view.source, 'screen')
+  // docLeft = -200 + (1296-1280)/2 = -192 -> the visible slice starts at 192.
+  assert.equal(view.left, 192)
+  assert.equal(view.top, 0)
+  assert.equal(view.width, 1280 - 192)
+
+  // Fully on screen -> the plain viewport (no behaviour change).
+  const onScreen = effectiveViewport({ ...win, screenX: 10, screenY: 10 })
+  assert.equal(onScreen.source, 'viewport')
+  assert.deepEqual([onScreen.left, onScreen.top, onScreen.width, onScreen.height], [0, 0, 1280, 760])
+
+  // No screen info (jsdom / old WebView) keeps the old clamp exactly.
+  assert.equal(effectiveViewport({ innerWidth: 800, innerHeight: 600 }).source, 'viewport')
+})
+
+test('clampPosition honours a screen-slice bounds (H7)', () => {
+  const base = { viewportWidth: 1280, viewportHeight: 760, width: 300, height: 500, scale: 1 }
+  // A) Window hangs 200 px off the LEFT: the slice starts at x=192, so the
+  //    leftward travel must stop sooner (64 px must stay inside the slice).
+  const leftSlice = { left: 192, top: 0, width: 1088, height: 760 }
+  const offLeft = clampPosition(-9999, 0, { ...base, bounds: leftSlice })
+  const viewportOnly = clampPosition(-9999, 0, { ...base, bounds: null })
+  assert.ok(offLeft.x > viewportOnly.x, `${offLeft.x} > ${viewportOnly.x}`)
+  const charLeft = 192 + 1088 - 24 - 300 + offLeft.x
+  assert.ok(charLeft <= 192 + 1088 - 64 + 0.001, `char left ${charLeft}`)
+
+  // B) Window hangs off the RIGHT: the slice ends at x=699, so parking right
+  //    lands 557 px earlier than the (partly invisible) viewport edge.
+  const rightSlice = { left: 0, top: 0, width: 699, height: 760 }
+  const offRight = clampPosition(9999, 0, { ...base, bounds: rightSlice })
+  assert.ok(offRight.x < clampPosition(9999, 0, { ...base, bounds: null }).x)
+  assert.ok(Number.isFinite(offRight.y))
 })
 
 /* ---------------- alpha mask ---------------- */

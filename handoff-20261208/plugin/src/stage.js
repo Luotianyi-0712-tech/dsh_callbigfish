@@ -46,16 +46,24 @@
  * while Node (unit tests) has no `react` package and only imports the pure
  * helpers. Hooks throw a clear error if called without React.
  */
-import { MASK_INTERVAL_MS } from '../shared/protocol.js'
+import {
+  MASK_INTERVAL_MS,
+  STAGE_EDGE_MARGIN,
+  STAGE_MIN_VISIBLE,
+  STAGE_SCALE_MAX,
+  STAGE_SCALE_MIN,
+} from '../shared/protocol.js'
 import { regionAt } from './renderer.js'
 
 export { regionAt }
 
 const STORAGE_KEY = 'live2d-fatfish.stage.v1'
-const SCALE_MIN = 0.6
-const SCALE_MAX = 2.2
-const EDGE_MARGIN = 24
-const MIN_VISIBLE = 48
+// H4: one clamp contract for both surfaces, in `shared/protocol.js` — the Web
+// stage used to keep 48 px visible and allow 2.2x while the shell allowed 64/1.8.
+const SCALE_MIN = STAGE_SCALE_MIN
+const SCALE_MAX = STAGE_SCALE_MAX
+const EDGE_MARGIN = STAGE_EDGE_MARGIN
+const MIN_VISIBLE = STAGE_MIN_VISIBLE
 const MASK_ALPHA_THRESHOLD = 16
 /** Same value as `renderer.js` and the desktop page (`shared/protocol.js`). */
 const MASK_POLL_MS = MASK_INTERVAL_MS
@@ -123,6 +131,72 @@ export function nextScale(scale, deltaY) {
 }
 
 /**
+ * The browser window's *screen* work area (H7).
+ *
+ * A page can only paint inside its own viewport, so what the screen adds is the
+ * part of that viewport which is actually on the monitor: a window dragged half
+ * off a secondary display (negative `availLeft`/`availTop` included) would
+ * otherwise park the stage in its invisible half. Pure and injectable so a
+ * two-screen layout is testable without one.
+ *
+ * Returns `{ available: false }` when the platform reports nothing usable
+ * (jsdom, old WebView, `screen` missing) — callers then keep the plain viewport.
+ */
+export function screenWorkArea(win) {
+  const screen = win && typeof win === 'object' ? win.screen : null
+  if (!screen || typeof screen !== 'object') return { available: false }
+  const pick = (primary, secondary) => {
+    const a = Number(screen[primary])
+    if (Number.isFinite(a) && a >= 0) return a
+    const b = Number(screen[secondary])
+    return Number.isFinite(b) && b > 0 ? b : NaN
+  }
+  const width = pick('availWidth', 'width')
+  const height = pick('availHeight', 'height')
+  const x = Number.isFinite(Number(screen.availLeft)) ? Number(screen.availLeft) : 0
+  const y = Number.isFinite(Number(screen.availTop)) ? Number(screen.availTop) : 0
+  if (!(width > 0) || !(height > 0)) return { available: false }
+  return { available: true, x, y, width, height }
+}
+
+/**
+ * The part of the document viewport that sits on the current screen, in page
+ * coordinates (CSS px). `{ left, top, width, height, source }`.
+ *
+ * `source: 'viewport'` is the safe fallback (single screen, unknown geometry,
+ * a browser that hides `screenX` behind a fingerprinting guard).
+ */
+export function effectiveViewport(win, options = {}) {
+  const inner = (value, fallback) => {
+    const n = Number(value)
+    return Number.isFinite(n) && n > 0 ? n : fallback
+  }
+  const width = inner(win?.innerWidth, 0)
+  const height = inner(win?.innerHeight, 0)
+  const plain = { left: 0, top: 0, width, height, source: 'viewport' }
+  const area = options.screen ? options.screen : screenWorkArea(win)
+  if (!area.available || width <= 0 || height <= 0) return plain
+  const screenX = Number(win.screenX)
+  const screenY = Number(win.screenY)
+  const outerWidth = Number(win.outerWidth)
+  const outerHeight = Number(win.outerHeight)
+  if (![screenX, screenY, outerWidth, outerHeight].every(Number.isFinite)) return plain
+  if (outerWidth <= 0 || outerHeight <= 0) return plain
+  // Where the document's (0,0) sits in screen coordinates. The chrome left of
+  // and above the viewport is the only unknown, so split it symmetrically on X
+  // and assume it is all above on Y (menu/tab/title bars).
+  const docLeft = screenX + Math.max(0, (outerWidth - width) / 2)
+  const docTop = screenY + Math.max(0, outerHeight - height)
+  const left = Math.max(0, area.x - docLeft)
+  const top = Math.max(0, area.y - docTop)
+  const right = Math.min(width, area.x + area.width - docLeft)
+  const bottom = Math.min(height, area.y + area.height - docTop)
+  if (!(right > left) || !(bottom > top)) return plain
+  if (right - left >= width && bottom - top >= height) return plain
+  return { left, top, width: right - left, height: bottom - top, source: 'screen' }
+}
+
+/**
  * Clamp a translation so at least `minVisible` px of the character remains
  * inside the viewport. The character is anchored bottom-right (transform
  * origin 100% 100%), so x/y are offsets from the default bottom-right spot.
@@ -132,16 +206,24 @@ export function clampPosition(x, y, options = {}) {
     viewportWidth = 0, viewportHeight = 0,
     width = 0, height = 0,
     scale = 1, margin = EDGE_MARGIN, minVisible = MIN_VISIBLE,
+    bounds = null,
   } = options
   const s = clampScale(scale)
   const w = Math.max(1, width * s)
   const h = Math.max(1, height * s)
+  // Visible area in page coordinates (H7): the whole viewport by default, or
+  // just the slice of it that is on the current screen.
+  const area = bounds && Number(bounds.width) > 0 && Number(bounds.height) > 0
+    ? { left: Number(bounds.left) || 0, top: Number(bounds.top) || 0, width: Number(bounds.width), height: Number(bounds.height) }
+    : { left: 0, top: 0, width: viewportWidth, height: viewportHeight }
+  // The anchor belongs to the *layout* (the host sits at the viewport's
+  // bottom-right minus the margin); only the allowed range is screen-aware.
   const baseRight = viewportWidth - margin
   const baseBottom = viewportHeight - margin
-  let xMin = minVisible - baseRight
-  let xMax = viewportWidth - minVisible + w - baseRight
-  let yMin = minVisible - baseBottom
-  let yMax = viewportHeight - minVisible + h - baseBottom
+  let xMin = area.left + minVisible - baseRight
+  let xMax = area.left + area.width - minVisible + w - baseRight
+  let yMin = area.top + minVisible - baseBottom
+  let yMax = area.top + area.height - minVisible + h - baseBottom
   if (xMin > xMax) { const mid = (xMin + xMax) / 2; xMin = xMax = mid }
   if (yMin > yMax) { const mid = (yMin + yMax) / 2; yMin = yMax = mid }
   const cx = Number.isFinite(x) ? x : 0
@@ -749,12 +831,16 @@ export function useStageTransform(hostRef, {
     const rect = host?.getBoundingClientRect()
     const baseW = host?.offsetWidth || Math.round(rect?.width || 0)
     const baseH = host?.offsetHeight || Math.round(rect?.height || 0)
+    // H7: clamp against the on-screen slice of the viewport, so a window half
+    // dragged off a (possibly negative-origin) secondary screen cannot hide
+    // the fish in its invisible half.
     const clamped = clampPosition(next.x, next.y, {
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
       width: baseW,
       height: baseH,
       scale: next.scale,
+      bounds: effectiveViewport(window),
     })
     const value = { ...next, ...clamped, scale: clampScale(next.scale) }
     transformRef.current = value

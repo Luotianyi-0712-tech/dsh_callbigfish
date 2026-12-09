@@ -3,12 +3,17 @@
  * desktop asset route (/desktop/live2d/model/*). The model stays outside the
  * plugin package: the owner supplies a directory and we only read it.
  */
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { DESKTOP_PATHS } from './desktop-paths.js'
+import {
+  MODEL_FILE_CANDIDATES, MODEL_FILE_LEGACY, MODEL_FILE_NAME, isModelEntryName, resolveModelFileName,
+} from '../../shared/model-file.js'
 
 const ROUTE = '/api/live2d-fatfish'
-const MODEL_FILE = '大肥鱼.model3.json'
+// H30: the ASCII canonical name. `desktop-settings` uses it as the default and
+// `resolveModelFile` falls back to the shipped CJK name on existing installs.
+const MODEL_FILE = MODEL_FILE_NAME
 
 const TYPES = {
   '.json': 'application/json; charset=utf-8',
@@ -69,7 +74,34 @@ function encodeModelPath(name) {
   return String(name).split('/').map(encodeURIComponent).join('/')
 }
 
+/**
+ * Resolve the entry file that actually exists under `root` (H30).
+ *
+ * `requested` is the name the client asked for (the desktop page always asks
+ * for the ASCII one); an owner-configured `modelFile` is honoured first. When
+ * nothing matches, the request is returned unchanged so the caller's 404
+ * message names the file the user expected.
+ */
+async function resolveModelFile(root, requested) {
+  const exists = async name => {
+    try {
+      return (await stat(path.resolve(root, name))).isFile()
+    } catch {
+      return false
+    }
+  }
+  // Serial probe: two candidates at most, and the order is the contract.
+  const found = []
+  for (const candidate of [requested, ...MODEL_FILE_CANDIDATES]) {
+    if (typeof candidate !== 'string' || !candidate) continue
+    if (await exists(candidate)) return candidate
+    found.push(candidate)
+  }
+  return requested
+}
+
 export {
-  ROUTE, MODEL_FILE, TYPES, safeName, readModel3,
-  desktopModelUrl, safeRelativePath, encodeModelPath,
+  ROUTE, MODEL_FILE, MODEL_FILE_LEGACY, MODEL_FILE_CANDIDATES, TYPES, safeName, readModel3,
+  desktopModelUrl, safeRelativePath, encodeModelPath, resolveModelFile, isModelEntryName,
+  resolveModelFileName,
 }

@@ -26,7 +26,19 @@
  * `module/exports/require`; see that file for the loading contract).
  */
 
-import { MASK_INTERVAL_MS } from '../shared/protocol.js'
+import { MODEL_FILE_NAME } from '../shared/model-file.js'
+import {
+  MASK_INTERVAL_MS,
+  STAGE_BASE_HEIGHT,
+  STAGE_BASE_WIDTH,
+  STAGE_COMPACT_MIN_SCALE,
+  STAGE_SCALE_MAX,
+  STAGE_SCALE_MIN,
+  STAGE_SCALE_STEP,
+  clampStageScale,
+  compactScaleForWork,
+  maxStageScaleForWork,
+} from '../shared/protocol.js'
 import { FONT_STACK } from '../shared/typography.js'
 import {
   DEFAULT_PERF,
@@ -51,7 +63,9 @@ import {
 const API_PREFIX = '/api/live2d-fatfish'
 const DESKTOP_PREFIX = '/desktop/live2d'
 const DESKTOP_MODEL_PREFIX = `${DESKTOP_PREFIX}/model`
-const MODEL_FILE = '大肥鱼.model3.json'
+// H30: the URL is the stable ASCII name; the host resolves it to the file that
+// exists (ASCII first, then the shipped `大肥鱼.model3.json`).
+const MODEL_FILE = MODEL_FILE_NAME
 const MODEL_URL = `${DESKTOP_MODEL_PREFIX}/${encodeURIComponent(MODEL_FILE)}`
 const CORE_URL = `${DESKTOP_PREFIX}/core`
 const AUTH_URL = `${DESKTOP_PREFIX}/auth`
@@ -64,13 +78,16 @@ const COMPANION_DND_URL = `${DESKTOP_PREFIX}/companion/dnd`
 /** Companion music / DND polling cadence (contract §10: desktop page every 5 s). */
 const SMTC_POLL_MS = 5000
 
-/** Frozen desktop window size at scale 1 (CSS px). The shell pins the bottom
- * right corner and grows the window to the upper-left; the Stage fills it. */
-export const DESKTOP_BASE_WIDTH = 640
-export const DESKTOP_BASE_HEIGHT = 900
-export const DESKTOP_SCALE_MIN = 0.6
-export const DESKTOP_SCALE_MAX = 1.8
-export const DESKTOP_SCALE_STEP = 0.1
+/** Frozen desktop window size at scale 1 (CSS px, `shared/protocol.js`). The
+ * shell pins the bottom right corner and grows the window to the upper-left;
+ * the Stage fills it. H1: the page, the shell bootstrap and `tauri.conf.json`
+ * all read 640x800 from one constant instead of 640x900/640x800/720x900. */
+export const DESKTOP_BASE_WIDTH = STAGE_BASE_WIDTH
+export const DESKTOP_BASE_HEIGHT = STAGE_BASE_HEIGHT
+export const DESKTOP_SCALE_MIN = STAGE_SCALE_MIN
+/** Hard cap; the effective cap is `desktopMaxScale(workHeightCss)` (H2). */
+export const DESKTOP_SCALE_MAX = STAGE_SCALE_MAX
+export const DESKTOP_SCALE_STEP = STAGE_SCALE_STEP
 /** Host protocol this page speaks (`info.protocol`). */
 export const DESKTOP_PROTOCOL = 1
 
@@ -252,11 +269,32 @@ export function nextDesktopLiveState(prev, patch = {}) {
   return next
 }
 
-/** Clamp a scale to the frozen 0.6–1.8 range (non-finite → 1). */
-export function clampDesktopScale(value) {
-  const n = Number(value)
-  if (!Number.isFinite(n)) return 1
-  return Math.min(DESKTOP_SCALE_MAX, Math.max(DESKTOP_SCALE_MIN, n))
+/** The largest scale whose window fits `workHeightCss` (H2). */
+export function desktopMaxScale(workHeightCss) {
+  return maxStageScaleForWork(workHeightCss)
+}
+
+/**
+ * The work-area height in CSS px for `desktopMaxScale` (H2/H7).
+ *
+ * The shell's numbers win (physical work area ÷ its scale factor); before the
+ * first `get_stage_state` the WebView's `screen.availHeight` is already in CSS
+ * px and is a good enough hint. 0 means "unknown" → the hard cap applies.
+ */
+export function readWorkHeightCss(win, shellState = null) {
+  const work = shellState && typeof shellState === 'object' ? shellState.workArea : null
+  const factor = Number(shellState && shellState.scaleFactor)
+  if (work && Number.isFinite(Number(work.height)) && Number(work.height) > 0 && factor > 0) {
+    return Number(work.height) / factor
+  }
+  const screen = win && typeof win === 'object' ? win.screen : null
+  const avail = Number(screen && (screen.availHeight ?? screen.height))
+  return Number.isFinite(avail) && avail > 0 ? avail : 0
+}
+
+/** Clamp a scale to [0.6, effective max] (non-finite → 1). */
+export function clampDesktopScale(value, max = DESKTOP_SCALE_MAX) {
+  return clampStageScale(value, { min: DESKTOP_SCALE_MIN, max })
 }
 
 /**
@@ -339,10 +377,10 @@ export function fpsTierLabel(handle) {
  * persist a non-grid scale (e.g. 1.25 from a DPI-aware fit), so stepping must
  * preserve it instead of snapping to the 0.1 grid; only floating-point dust is
  * rounded away. */
-export function nextDesktopScale(scale, deltaY) {
-  const base = clampDesktopScale(scale)
+export function nextDesktopScale(scale, deltaY, max = DESKTOP_SCALE_MAX) {
+  const base = clampDesktopScale(scale, max)
   const direction = Number(deltaY) < 0 ? 1 : -1
-  return clampDesktopScale(Math.round((base + direction * DESKTOP_SCALE_STEP) * 100) / 100)
+  return clampDesktopScale(Math.round((base + direction * DESKTOP_SCALE_STEP) * 100) / 100, max)
 }
 
 /**
@@ -402,9 +440,60 @@ export function createRefitBudget({ windowMs = REFIT_WINDOW_MS, max = REFIT_MAX,
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* H22 · capture policy per platform                                   */
+/* ------------------------------------------------------------------ */
+
+/** The OS the page is running on, from the WebView's user agent. */
+export function detectSurfacePlatform(win) {
+  const nav = win && typeof win === 'object' ? win.navigator : null
+  const ua = String(nav?.userAgent || '')
+  const platform = String(nav?.platform || '')
+  const probe = `${ua} ${platform}`.toLowerCase()
+  if (!probe.trim()) return 'unknown'
+  if (probe.includes('windows') || probe.includes('win32') || probe.includes('win64')) return 'windows'
+  if (probe.includes('mac os') || probe.includes('macintosh') || probe.includes('macintel') || probe.includes('darwin')) return 'macos'
+  if (probe.includes('linux') || probe.includes('x11') || probe.includes('android')) return 'linux'
+  return 'unknown'
+}
+
+/** Text of the recording notice; null on Windows (excluded from capture). */
+export const CAPTURE_VISIBLE_NOTICE = '此平台录屏会拍到桌宠'
+export function captureNotice(platform) {
+  return platform === 'windows' || platform === 'unknown' ? null : CAPTURE_VISIBLE_NOTICE
+}
+
+/**
+ * H22: `WDA_EXCLUDEFROMCAPTURE` has no equivalent off Windows, so a screen
+ * recording (OBS/QuickTime) *will* include the companion there. The shell's
+ * capture module already answers `unsupported`; this is the visible half — a
+ * single unobtrusive pill the owner can see once, never a modal.
+ */
+export function noteCapturePolicy(win, doc) {
+  const platform = detectSurfacePlatform(win)
+  const text = captureNotice(platform)
+  const root = doc && doc.documentElement
+  if (root && root.dataset) root.dataset.fatfishCapturePolicy = platform
+  if (!text || !doc || !doc.body) return null
+  if (doc.getElementById('fatfish-capture-notice')) return null
+  const pill = doc.createElement('div')
+  pill.id = 'fatfish-capture-notice'
+  pill.setAttribute('role', 'status')
+  pill.textContent = text
+  pill.style.cssText = [
+    'position:fixed', 'left:8px', 'bottom:8px', 'z-index:20',
+    'padding:2px 8px', 'border-radius:999px',
+    'background:rgba(11,22,38,.82)', 'border:1px solid rgba(255,255,255,.18)',
+    'color:#dcecff', 'font:11px/1.5 system-ui, sans-serif',
+    'pointer-events:none', 'opacity:.8', 'white-space:nowrap',
+  ].join(';')
+  doc.body.appendChild(pill)
+  return pill
+}
+
 /** Window size for a scale — fixed base, never derived from model bounds. */
-export function desktopFitSize(scale) {
-  const s = clampDesktopScale(scale)
+export function desktopFitSize(scale, max = DESKTOP_SCALE_MAX) {
+  const s = clampDesktopScale(scale, max)
   return {
     width: Math.round(DESKTOP_BASE_WIDTH * s),
     height: Math.round(DESKTOP_BASE_HEIGHT * s),
@@ -415,10 +504,36 @@ export function desktopFitSize(scale) {
 /* R10 P3-B · compact (picture-in-picture) helpers                     */
 /* ------------------------------------------------------------------ */
 
-/** §P3-B: shrunk scale / window size while a video is fullscreen. */
-export const COMPACT_SCALE = 0.6
-export const COMPACT_WIDTH = 220
-export const COMPACT_HEIGHT = 300
+/**
+ * §P3-B: shrunk scale / window size while a video is fullscreen.
+ *
+ * H3: the compact window used to be a fixed 220x300 (29 % of the work area on
+ * this machine, 39 % on a 768-high screen). It is now a share of the work-area
+ * height, so the picture-in-picture has the same visual weight on every screen;
+ * `COMPACT_*` are the no-work-area fallbacks (kept for tests and the offline
+ * boot path).
+ */
+export const COMPACT_SCALE = STAGE_COMPACT_MIN_SCALE
+export const COMPACT_WIDTH = Math.round(DESKTOP_BASE_WIDTH * STAGE_COMPACT_MIN_SCALE)
+export const COMPACT_HEIGHT = Math.round(DESKTOP_BASE_HEIGHT * STAGE_COMPACT_MIN_SCALE)
+
+/**
+ * Compact scale/size for a work-area height (falls back to `COMPACT_*`).
+ *
+ * The *box* carries the visual size (the desktop page renders the model into
+ * the whole window), so the derived scale is deliberately below the normal
+ * 0.6 floor: a 1080p@150% screen gets 0.28 (222 px of 800), i.e. the same
+ * share of the work area as a 1600p screen instead of a third of it.
+ */
+export function desktopCompact(workHeightCss) {
+  const known = Number(workHeightCss) > 0
+  const scale = known ? compactScaleForWork(workHeightCss) : COMPACT_SCALE
+  return {
+    scale,
+    width: known ? Math.round(DESKTOP_BASE_WIDTH * scale) : COMPACT_WIDTH,
+    height: known ? Math.round(DESKTOP_BASE_HEIGHT * scale) : COMPACT_HEIGHT,
+  }
+}
 
 /**
  * Parse one `fatfish://compact` payload (`{on,reason}` from the shell).
@@ -440,15 +555,18 @@ export function parseCompactEvent(value) {
  *        `set_stage_scale(saved.scale)` — the shell anchors bottom-right with a
  *        96 px subtitle margin while `compact_active` is set.
  */
-export function compactPlan({ on = false, scale = 1, saved = null } = {}) {
+export function compactPlan({ on = false, scale = 1, saved = null, workHeightCss = 0 } = {}) {
   if (on === true) {
     const savedScale = clampDesktopScale(scale)
     const size = desktopFitSize(savedScale)
+    const compact = desktopCompact(workHeightCss)
     return {
       saved: { scale: savedScale, width: size.width, height: size.height },
       calls: [
-        { command: 'set_stage_scale', args: { scale: COMPACT_SCALE } },
-        { command: 'fit_window', args: { width: COMPACT_WIDTH, height: COMPACT_HEIGHT } },
+        // The shell's persisted zoom stays inside the 0.6–1.8 band: while
+        // compact the window box (not the zoom) is what makes the fish small.
+        { command: 'set_stage_scale', args: { scale: clampDesktopScale(compact.scale) } },
+        { command: 'fit_window', args: { width: compact.width, height: compact.height } },
       ],
     }
   }
@@ -469,6 +587,7 @@ export function compactPlan({ on = false, scale = 1, saved = null } = {}) {
 export function createCompactApplier({
   invoke,
   getScale = () => 1,
+  getWorkHeightCss = () => 0,
   setDataset = () => {},
   isPanelOpen = () => false,
   closePanel = async () => {},
@@ -487,7 +606,8 @@ export function createCompactApplier({
       if (want) {
         // The panel owns the window while open; close it before shrinking.
         if (isPanelOpen()) await closePanel()
-        const plan = compactPlan({ on: true, scale: getScale() })
+        // H3: compact keeps the same share of the work area on every screen.
+        const plan = compactPlan({ on: true, scale: getScale(), workHeightCss: getWorkHeightCss() })
         saved = plan.saved
         compact = true
         try { setDataset('on') } catch {}
@@ -1002,6 +1122,10 @@ export async function bootDesktop(options = {}) {
     sessionId: null,
     scale: 1,
     pendingScale: null,
+    // H2: per-screen cap derived from the work area height (CSS px). 0 = not
+    // measured yet (the hard cap applies until the shell answers).
+    maxScale: DESKTOP_SCALE_MAX,
+    workHeightCss: 0,
     perf: DEFAULT_PERF,
     fpsCap: DEFAULT_PERF.activeFPS,
     manualFps: 0,
@@ -1036,6 +1160,7 @@ export async function bootDesktop(options = {}) {
     maskFallback: null,
     fitted: 0,
     resizeFits: 0,
+    fitSkipped: 0,
     reauthDead: false,
     lastFit: null,
     lastStageState: null,
@@ -1066,6 +1191,12 @@ export async function bootDesktop(options = {}) {
         sessionId: handle.sessionId,
         scale: handle.scale,
         pendingScale: handle.pendingScale,
+        maxScale: handle.maxScale,
+        workHeightCss: handle.workHeightCss,
+        fitSkipped: handle.fitSkipped,
+        // H22 evidence: which platform the page thinks it runs on. Non-Windows
+        // also gets the "recording captures the companion" pill.
+        platform: detectSurfacePlatform(win),
         fpsCap: handle.fpsCap,
         tier: handle.tier,
         tierFps: handle.tierFps,
@@ -1638,17 +1769,42 @@ export async function bootDesktop(options = {}) {
       Math.abs(w - size.width) <= 2 && Math.abs(h - size.height) <= 2
   }
 
+  /**
+   * H2: refresh the per-screen scale cap from the shell's work area (or the
+   * WebView's `screen.availHeight` before the first answer). Returns true when
+   * the cap moved, so the caller can refit a now-too-large window.
+   */
+  function syncMaxScale(shellState = null) {
+    const height = readWorkHeightCss(win, shellState)
+    if (!(height > 0)) return false
+    const next = desktopMaxScale(height)
+    handle.workHeightCss = height
+    if (Math.abs(next - handle.maxScale) < 1e-9) return false
+    handle.maxScale = next
+    doc.documentElement.dataset.fatfishMaxScale = String(next)
+    return true
+  }
+
   async function applyFit(reason) {
     // §P3-B: compact owns the window geometry; UI fits must wait until it ends.
     if (compact.compact) return null
-    const nextScale = clampDesktopScale(handle.pendingScale ?? handle.scale)
-    const size = desktopFitSize(nextScale)
+    const nextScale = clampDesktopScale(handle.pendingScale ?? handle.scale, handle.maxScale)
+    const size = desktopFitSize(nextScale, handle.maxScale)
     handle.scale = nextScale
     handle.pendingScale = null
     handle.wheelCommits = reason === 'wheel' ? handle.wheelCommits + 1 : handle.wheelCommits
-    // Any resize caused by our own fit must not re-enter the observer.
-    suppressResizeUntil = now() + RESIZE_QUIET_MS
-    const result = await safeInvoke('fit_window', { width: size.width, height: size.height })
+    // H1: a fit that already matches the window is not a resize. Skipping it
+    // removes the start-up no-op `fit_window` (and its ResizeObserver echo).
+    const matches = windowMatches(size)
+    if (!matches) {
+      // Any resize caused by our own fit must not re-enter the observer.
+      suppressResizeUntil = now() + RESIZE_QUIET_MS
+    } else {
+      handle.fitSkipped += 1
+    }
+    const result = matches
+      ? { skipped: 'size-matches', ...size }
+      : await safeInvoke('fit_window', { width: size.width, height: size.height })
     handle.fitted += 1
     handle.lastFit = { at: now(), reason, size, scale: nextScale, result }
     await safeInvoke('set_stage_scale', { scale: nextScale })
@@ -1674,7 +1830,7 @@ export async function bootDesktop(options = {}) {
     event.stopPropagation?.()
     event.stopImmediatePropagation?.()
     const base = handle.pendingScale ?? handle.scale
-    const next = nextDesktopScale(base, event.deltaY)
+    const next = nextDesktopScale(base, event.deltaY, handle.maxScale)
     handle.pendingScale = next
     handle.lastActivityAt = now()
     scheduleFit('wheel')
@@ -1684,17 +1840,21 @@ export async function bootDesktop(options = {}) {
     const loop = () => {
       // Our own fit just resized the window: ignore the echo.
       if (now() < suppressResizeUntil) return
+      // H2: a monitor/DPI change also moves the derived cap; a persisted 1.8
+      // on a shorter screen must be folded down before the window is measured.
+      const capMoved = syncMaxScale()
+      if (capMoved) handle.scale = clampDesktopScale(handle.scale, handle.maxScale)
       // Sliding window instead of a permanent one-shot: monitor/DPI/taskbar
       // changes later in the session can re-fit, at a bounded rate.
       if (!refitBudget.allow()) return
-      const target = desktopFitSize(handle.scale)
+      const target = desktopFitSize(handle.scale, handle.maxScale)
       if (windowMatches(target)) return
       win.clearTimeout(resizeTimer)
       resizeTimer = win.setTimeout(() => {
         resizeTimer = 0
         if (now() < suppressResizeUntil) return
         if (!refitBudget.allow()) return
-        if (windowMatches(desktopFitSize(handle.scale))) return
+        if (windowMatches(desktopFitSize(handle.scale, handle.maxScale))) return
         refitBudget.note()
         handle.resizeFits += 1
         void applyFit('resize')
@@ -1978,6 +2138,7 @@ export async function bootDesktop(options = {}) {
   const compact = createCompactApplier({
     invoke: (command, args) => safeInvoke(command, args),
     getScale: () => handle.scale,
+    getWorkHeightCss: () => handle.workHeightCss,
     setDataset: value => {
       handle.compact = value === 'on'
       doc.documentElement.dataset.fatfishCompact = value
@@ -2089,6 +2250,8 @@ export async function bootDesktop(options = {}) {
       modelUrl: offlineMode ? offlineConfig.modelUrl : null,
       coreUrl: offlineMode ? offlineConfig.coreUrl : null,
       offline: offlineMode,
+      // H6: host-config canvas DPR cap (0 → the renderer's shared default).
+      maxRenderDpr: Number(handle.info?.maxRenderDpr) || 0,
     }))
   }
 
@@ -2271,6 +2434,9 @@ export async function bootDesktop(options = {}) {
       if (state && typeof state === 'object') {
         if (typeof state.compact === 'boolean') void compact.apply(state.compact)
         if (typeof state.panelOpen === 'boolean') syncPanelFromShell(state.panelOpen)
+        // H2: a monitor/DPI change moves the derived cap; the observer loop
+        // refits a window that is now taller than the work area.
+        if (syncMaxScale(state)) handle.scale = clampDesktopScale(handle.scale, handle.maxScale)
       }
     } catch {
       return
@@ -2805,9 +2971,11 @@ export async function bootDesktop(options = {}) {
     // Local invoke only (no host HTTP): keep the persisted stage scale/state.
     const persisted = await safeInvoke('get_stage_state')
     handle.lastStageState = persisted
+    syncMaxScale(persisted)
     const persistedScale = Number(persisted?.scale)
     if (Number.isFinite(persistedScale)) {
-      handle.scale = clampDesktopScale(persistedScale)
+      // H2: a scale persisted on a taller screen is folded to this screen's cap.
+      handle.scale = clampDesktopScale(persistedScale, handle.maxScale)
       handle.initialScale = handle.scale
     }
     win.addEventListener('wheel', onWheel, { capture: true, passive: false })
@@ -2829,6 +2997,7 @@ export async function bootDesktop(options = {}) {
       void safeInvoke('report_ready')
       return false
     }
+    syncMaxScale(handle.lastStageState)
     const stageModule = await loadStageModule()
     if (!stageModule) {
       ensureOfflinePill()
@@ -2864,6 +3033,8 @@ export async function bootDesktop(options = {}) {
   // R10 M6: the offline page remaps host asset URLs onto its bundled base and
   // skips every host request (auth/info/stream/companion/screen/voice).
   patchAssetNetwork(win, { assetBase: offlineMode ? offlineConfig.assetBase : null })
+  // H22: off Windows the companion is visible to screen recorders; say so once.
+  noteCapturePolicy(win, doc)
   if (offlineMode) {
     await bootOffline()
     return handle
@@ -2902,9 +3073,10 @@ export async function bootDesktop(options = {}) {
       if (state && typeof state === 'object' && typeof state.fpsTier === 'string') {
         applyFpsPayload({ mode: 'tier', tier: state.fpsTier })
       }
+      syncMaxScale(state)
       const persistedScale = Number(state?.scale)
       if (Number.isFinite(persistedScale)) {
-        handle.scale = clampDesktopScale(persistedScale)
+        handle.scale = clampDesktopScale(persistedScale, handle.maxScale)
         handle.initialScale = handle.scale
       }
       win.addEventListener('wheel', onWheel, { capture: true, passive: false })

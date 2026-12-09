@@ -17,6 +17,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import os from 'node:os'
 
 import { createObservation, observationText, hasObservationMaterial } from './observation.js'
 import { createReplyRouter } from './reply-router.js'
@@ -29,7 +30,11 @@ const SESSION_DEFAULTS = Object.freeze({
   provider: 'dsh-opencode-go',
   model: 'deepseek-v4.1-flash',
   reasoningEffort: 'low',
-  cwd: '/home/luo/dsh',
+  // H21/W5b: no author path. An empty default means "her home is the user's
+  // home directory"; the profile config may still pin `companion.session.cwd`.
+  // The old default was the author's Linux checkout path, so a fresh install created the session in
+  // a directory that does not exist on any other machine.
+  cwd: '',
   queueMax: 2,
   queueTtlMs: 10_000,
   replyTimeoutMs: 90_000,
@@ -89,6 +94,23 @@ function positiveOr(value, fallback) {
   return Number.isFinite(number) && number > 0 ? number : fallback
 }
 
+/**
+ * Her home directory: the configured `companion.session.cwd`, else the user's
+ * home. Exported for the test that used to pin the author's checkout path.
+ * Returns `null` only when even the OS cannot name a home directory (then the
+ * caller reports `cwd-unavailable` instead of creating a session at `/`).
+ */
+export function resolveSessionCwd(configured, { homedir = () => os.homedir() } = {}) {
+  const text = typeof configured === 'string' ? configured.trim() : ''
+  if (text) return text
+  try {
+    const home = String(homedir() || '').trim()
+    return home || null
+  } catch {
+    return null
+  }
+}
+
 function messageOf(error) {
   return String(error?.message || error)
 }
@@ -120,6 +142,9 @@ export function createSessionBridge({
   const transcriptMinGapMs = Number.isFinite(Number(sessionConfig.transcriptMinGapMs))
     ? Math.max(0, Number(sessionConfig.transcriptMinGapMs))
     : SESSION_DEFAULTS.transcriptMinGapMs
+
+  // One resolved cwd for the session, its workspace and every log line.
+  const sessionCwd = resolveSessionCwd(sessionConfig.cwd)
 
   const router = createReplyRouter({ bus, sessionId: targetId, sceneState, policy, now: clock, logger })
 
@@ -1140,11 +1165,11 @@ export function createSessionBridge({
       scheduleWorkspaceRetry()
       return { ok: false, reason: 'workspaces-unavailable' }
     }
-    if (typeof sessionConfig.cwd !== 'string' || sessionConfig.cwd.trim() === '') {
+    if (!sessionCwd) {
       return { ok: false, reason: 'cwd-unavailable' }
     }
     try {
-      const workspace = await registry.resolveByPath(sessionConfig.cwd)
+      const workspace = await registry.resolveByPath(sessionCwd)
       if (!workspace || typeof workspace.attachSession !== 'function') {
         scheduleWorkspaceRetry()
         return { ok: false, reason: 'workspace-not-found' }
@@ -1159,7 +1184,7 @@ export function createSessionBridge({
       return { ok: true }
     } catch (error) {
       workspaceAttached = false
-      warn(`companion: session ${targetId} did not join the workspace at ${sessionConfig.cwd}`, error)
+      warn(`companion: session ${targetId} did not join the workspace at ${sessionCwd}`, error)
       scheduleWorkspaceRetry()
       return { ok: false, reason: 'attach-failed' }
     }
@@ -1228,7 +1253,7 @@ export function createSessionBridge({
 
     if (!resumed) {
       try {
-        resumed = await agents.create({ sessionId: targetId, meta: { cwd: sessionConfig.cwd }, agentOptions, setup })
+        resumed = await agents.create({ sessionId: targetId, meta: { cwd: sessionCwd }, agentOptions, setup })
       } catch (createError) {
         status = 'failed'
         error = `companion session create failed: ${messageOf(createError)}`

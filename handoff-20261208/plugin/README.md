@@ -31,7 +31,7 @@ Minimum config:
 - id: live2d-fatfish
   config:
     modelDir: /absolute/path/to/lab/public/model
-    memoryDir: /home/luo/.dsh/state/live2d-fatfish/web
+    memoryDir: ~/.dsh/state/live2d-fatfish/web
 ```
 
 ### 0.6.9 · her Session is the home (B1–B4, A9)
@@ -39,6 +39,8 @@ Minimum config:
 - `companion.session.sessionId` is **her home** (`大肥鱼·陪伴`): it is attached
   to the Workspace at `companion.session.cwd`, pinned in the DSH sidebar, and
   human-mode lines are transcribed into it as real turns.
+  `companion.session.cwd` defaults to the current user's home directory
+  (`os.homedir()`); set it explicitly to group her under another workspace.
 - `bind.json` now only means *which chat she is reading / where the call hangs*.
   It is no longer called "the companion session" and is not pinned by default.
 - `companion.session.transcript` (default `append`) writes each published line

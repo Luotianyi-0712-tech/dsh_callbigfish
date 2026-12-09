@@ -148,34 +148,39 @@ test('presence default paths follow the frozen contract (§1)', () => {
   )
   // No LOCALAPPDATA: fall back to <home>\AppData\Local, never to the CWD.
   assert.equal(
-    defaultPresenceFile({ platform: 'win32', env: {}, homedir: 'C:\\Users\\luo' }),
-    'C:\\Users\\luo\\AppData\\Local\\dsh\\fatfish-presence.json',
+    defaultPresenceFile({ platform: 'win32', env: {}, homedir: 'C:\\Users\\example' }),
+    'C:\\Users\\example\\AppData\\Local\\dsh\\fatfish-presence.json',
   )
   assert.equal(
-    defaultPresenceFile({ platform: 'linux', env: { XDG_STATE_HOME: '/var/state/luo' }, homedir: '/home/luo' }),
-    '/var/state/luo/dsh/fatfish-presence.json',
+    defaultPresenceFile({ platform: 'linux', env: { XDG_STATE_HOME: '/var/state/example' }, homedir: '/home/example' }),
+    '/var/state/example/dsh/fatfish-presence.json',
   )
   assert.equal(
-    defaultPresenceFile({ platform: 'linux', env: {}, homedir: '/home/luo' }),
-    '/home/luo/.local/state/dsh/fatfish-presence.json',
+    defaultPresenceFile({ platform: 'linux', env: {}, homedir: '/home/example' }),
+    '/home/example/.local/state/dsh/fatfish-presence.json',
   )
-  // macOS: ~/Library/Application Support/dsh (POSIX separators on any host).
+  // H21: macOS follows the same XDG rule as the shell (`paths.rs`), so the
+  // plugin's heartbeat and the shell's `discover()` read one file.
   assert.equal(
-    defaultPresenceFile({ platform: 'darwin', env: {}, homedir: '/Users/luo' }),
-    '/Users/luo/Library/Application Support/dsh/fatfish-presence.json',
+    defaultPresenceFile({ platform: 'darwin', env: {}, homedir: '/Users/example' }),
+    '/Users/example/.local/state/dsh/fatfish-presence.json',
+  )
+  assert.equal(
+    defaultPresenceFile({ platform: 'darwin', env: { XDG_STATE_HOME: '/srv/state' }, homedir: '/Users/example' }),
+    '/srv/state/dsh/fatfish-presence.json',
   )
   // A relative XDG_STATE_HOME is invalid per the XDG spec: use the default.
   assert.equal(
-    defaultPresenceFile({ platform: 'linux', env: { XDG_STATE_HOME: 'relative/state' }, homedir: '/home/luo' }),
-    '/home/luo/.local/state/dsh/fatfish-presence.json',
+    defaultPresenceFile({ platform: 'linux', env: { XDG_STATE_HOME: 'relative/state' }, homedir: '/home/example' }),
+    '/home/example/.local/state/dsh/fatfish-presence.json',
   )
 })
 
 test('a configured presence path expands %VAR%/~/ and otherwise keeps the default', () => {
-  const options = { platform: 'linux', env: { PRESENCE_ROOT: '/srv/presence' }, homedir: '/home/luo' }
-  assert.equal(resolvePresenceFile('', options), '/home/luo/.local/state/dsh/fatfish-presence.json')
-  assert.equal(resolvePresenceFile(null, options), '/home/luo/.local/state/dsh/fatfish-presence.json')
-  assert.equal(resolvePresenceFile('~/run/presence.json', options), '/home/luo/run/presence.json')
+  const options = { platform: 'linux', env: { PRESENCE_ROOT: '/srv/presence' }, homedir: '/home/example' }
+  assert.equal(resolvePresenceFile('', options), '/home/example/.local/state/dsh/fatfish-presence.json')
+  assert.equal(resolvePresenceFile(null, options), '/home/example/.local/state/dsh/fatfish-presence.json')
+  assert.equal(resolvePresenceFile('~/run/presence.json', options), '/home/example/run/presence.json')
   assert.equal(resolvePresenceFile('%PRESENCE_ROOT%/p.json', options), '/srv/presence/p.json')
   assert.equal(resolvePresenceFile('/abs/presence.json', options), '/abs/presence.json')
   // A Windows target path stays verbatim too (checked from either host).

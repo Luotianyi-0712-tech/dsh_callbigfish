@@ -6,7 +6,9 @@
  * tested without a browser:
  *   - `/api/live2d-fatfish?op=…` → `/desktop/live2d/…` (fetch + XHR, migrated
  *     from the deleted `stage-page.js:44-81`);
- *   - fixed 640×900 × scale window sizing, 0.6–1.8 clamp and ±0.1 wheel step;
+ *   - fixed 640×800 × scale window sizing, 0.6–1.8 clamp and ±0.1 wheel step;
+ *   - H2: the effective cap is derived from the work-area height, so a 1080p@150%
+ *     laptop and this 2560x1600@150% screen both keep the head on screen;
  *   - `update_mask` payload shape `{width,height,alpha,bounds:{x,y,w,h},scaleFactor}`.
  *
  * Run: node test/desktop-stage.test.mjs
@@ -21,7 +23,13 @@ import {
   bytesToBase64,
   createRefitBudget,
   clampDesktopScale,
+  desktopMaxScale,
   desktopFitSize,
+  readWorkHeightCss,
+  CAPTURE_VISIBLE_NOTICE,
+  captureNotice,
+  detectSurfacePlatform,
+  noteCapturePolicy,
   dispatchSyntheticPointerMove,
   loadCubismCore,
   nextDesktopLiveState,
@@ -39,14 +47,16 @@ import { createBusClient } from '../src/bus-client.js'
 test('rewriteAssetUrl maps the renderer core/model3/file URLs onto the desktop prefix', () => {
   assert.equal(DESKTOP_PROTOCOL, 1)
   assert.equal(rewriteAssetUrl('/api/live2d-fatfish?op=core'), '/desktop/live2d/core')
+  // H30: the page asks for the stable ASCII name; the host resolves the file
+  // that exists (ASCII first, then the shipped 大肥鱼.model3.json).
   assert.equal(
     rewriteAssetUrl('/api/live2d-fatfish?op=model3'),
-    '/desktop/live2d/model/%E5%A4%A7%E8%82%A5%E9%B1%BC.model3.json',
+    '/desktop/live2d/model/fatfish.model3.json',
   )
   // No `op` means model3 (the renderer's `MODEL_URL` is exactly this).
   assert.equal(
     rewriteAssetUrl('/api/live2d-fatfish'),
-    '/desktop/live2d/model/%E5%A4%A7%E8%82%A5%E9%B1%BC.model3.json',
+    '/desktop/live2d/model/fatfish.model3.json',
   )
   // op=file keeps sub-directories but encodes each segment.
   assert.equal(
@@ -86,10 +96,7 @@ test('patchAssetNetwork rewrites fetch and XHR once (idempotent)', async () => {
   await win.fetch('/api/live2d-fatfish?op=core')
   assert.equal(fetchCalls.at(-1).input, '/desktop/live2d/core')
   await win.fetch({ url: '/api/live2d-fatfish?op=model3' })
-  assert.equal(
-    fetchCalls.at(-1).input,
-    '/desktop/live2d/model/%E5%A4%A7%E8%82%A5%E9%B1%BC.model3.json',
-  )
+  assert.equal(fetchCalls.at(-1).input, '/desktop/live2d/model/fatfish.model3.json')
   await win.fetch('/some/other/url')
   assert.equal(fetchCalls.at(-1).input, '/some/other/url')
 
@@ -105,17 +112,55 @@ test('patchAssetNetwork rewrites fetch and XHR once (idempotent)', async () => {
 /* scale → fixed window size                                           */
 /* ------------------------------------------------------------------ */
 
-test('window size is fixed 640×900 × scale, never derived from model bounds', () => {
+test('window size is fixed 640×800 × scale, never derived from model bounds', () => {
+  // H1: one base box for page / shell bootstrap / tauri.conf (was 640x900 /
+  // 640x800 / 720x900).
   assert.equal(DESKTOP_BASE_WIDTH, 640)
-  assert.equal(DESKTOP_BASE_HEIGHT, 900)
-  assert.deepEqual(desktopFitSize(1), { width: 640, height: 900 })
-  assert.deepEqual(desktopFitSize(0.6), { width: 384, height: 540 })
-  assert.deepEqual(desktopFitSize(1.8), { width: 1152, height: 1620 })
-  assert.deepEqual(desktopFitSize(1.25), { width: 800, height: 1125 })
+  assert.equal(DESKTOP_BASE_HEIGHT, 800)
+  assert.deepEqual(desktopFitSize(1), { width: 640, height: 800 })
+  assert.deepEqual(desktopFitSize(0.6), { width: 384, height: 480 })
+  assert.deepEqual(desktopFitSize(1.8), { width: 1152, height: 1440 })
+  assert.deepEqual(desktopFitSize(1.25), { width: 800, height: 1000 })
   // Out-of-range values clamp to the frozen 0.6–1.8 window band.
-  assert.deepEqual(desktopFitSize(0.2), { width: 384, height: 540 })
-  assert.deepEqual(desktopFitSize(5), { width: 1152, height: 1620 })
-  assert.deepEqual(desktopFitSize('nope'), { width: 640, height: 900 })
+  assert.deepEqual(desktopFitSize(0.2), { width: 384, height: 480 })
+  assert.deepEqual(desktopFitSize(5), { width: 1152, height: 1440 })
+  assert.deepEqual(desktopFitSize('nope'), { width: 640, height: 800 })
+})
+
+test('H2: the scale cap is derived from the work-area height', () => {
+  // The single table both sides pin (`core/src/state.rs` has the same rows).
+  const cases = [
+    [693, 0.85],   // 1920x1080 @150% -> 680 CSS tall, fits 693
+    [1019, 1.25],  // 2560x1600 @150% (this machine) -> 1000, fits 1019
+    [748, 0.9],    // 2560x1600 @200% -> 720, fits 748
+    [1392, 1.7],   // 3840x2160 @150% -> 1360, fits 1392
+    [728, 0.9],    // 1366x768 @100% -> 720, fits 728
+    [1040, 1.3],   // 1920x1080 @100% -> 1040, exactly fits
+  ]
+  for (const [work, expected] of cases) {
+    assert.equal(desktopMaxScale(work), expected, `work ${work}`)
+    const size = desktopFitSize(expected, desktopMaxScale(work))
+    assert.ok(size.height <= work + 0.5, `window ${size.height} taller than work ${work}`)
+  }
+  // Unknown/degenerate input keeps the hard cap; tiny screens the floor.
+  assert.equal(desktopMaxScale(0), 1.8)
+  assert.equal(desktopMaxScale(NaN), 1.8)
+  assert.equal(desktopMaxScale(300), 0.6)
+  // A persisted 1.8 on a short screen is folded before the first fit.
+  assert.equal(clampDesktopScale(1.8, desktopMaxScale(693)), 0.85)
+  assert.equal(clampDesktopScale(1.8, desktopMaxScale(1019)), 1.25)
+  assert.equal(clampDesktopScale(0.7, desktopMaxScale(1019)), 0.7)
+})
+
+test('H2/H7: the work height prefers the shell, then screen.availHeight', () => {
+  const win = { screen: { availHeight: 693 } }
+  assert.equal(readWorkHeightCss(win), 693)
+  // The shell's physical work area wins (and is converted to CSS px).
+  assert.equal(readWorkHeightCss(win, { workArea: { height: 1528 }, scaleFactor: 1.5 }), 1528 / 1.5)
+  // Degenerate shell state falls back to the WebView screen, then to 0.
+  assert.equal(readWorkHeightCss(win, { workArea: { height: 0 }, scaleFactor: 1.5 }), 693)
+  assert.equal(readWorkHeightCss({}, null), 0)
+  assert.equal(readWorkHeightCss(null, null), 0)
 })
 
 test('wheel scale steps ±0.1 and clamps at both ends', () => {
@@ -130,6 +175,46 @@ test('wheel scale steps ±0.1 and clamps at both ends', () => {
   assert.equal(nextDesktopScale(0.65, -1), 0.75) // preserves a non-grid persisted scale
   assert.equal(nextDesktopScale(1.25, -1), 1.35)
   assert.equal(nextDesktopScale(1.25, 1), 1.15)
+  // H2: the wheel obeys the per-screen cap, not only the hard 1.8.
+  assert.equal(nextDesktopScale(0.85, -1, 0.85), 0.85)
+  assert.equal(nextDesktopScale(0.8, -1, 0.85), 0.85)
+  assert.equal(clampDesktopScale(1.5, 0.85), 0.85)
+})
+
+/* ------------------------------------------------------------------ */
+/* H22: platform capture policy                                        */
+/* ------------------------------------------------------------------ */
+
+test('H22: the recording notice appears off Windows only', () => {
+  const ua = value => ({ navigator: { userAgent: value } })
+  assert.equal(detectSurfacePlatform(ua('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')), 'windows')
+  assert.equal(detectSurfacePlatform(ua('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)')), 'macos')
+  assert.equal(detectSurfacePlatform(ua('Mozilla/5.0 (X11; Linux x86_64)')), 'linux')
+  assert.equal(detectSurfacePlatform({}), 'unknown')
+  // `WDA_EXCLUDEFROMCAPTURE` is Windows-only, so only there is nothing to say.
+  assert.equal(captureNotice('windows'), null)
+  assert.equal(captureNotice('unknown'), null)
+  assert.equal(captureNotice('macos'), CAPTURE_VISIBLE_NOTICE)
+  assert.equal(captureNotice('linux'), CAPTURE_VISIBLE_NOTICE)
+  assert.match(CAPTURE_VISIBLE_NOTICE, /录屏/)
+  // The pill is appended once and is pointer-events:none (never blocks a tap).
+  const appended = []
+  const body = { appendChild: node => { appended.push(node); return node } }
+  const doc = {
+    documentElement: { dataset: {} },
+    body,
+    createElement: () => ({ id: '', style: { cssText: '' }, setAttribute() {}, textContent: '' }),
+    getElementById: id => appended.find(node => node.id === id) || null,
+  }
+  const pill = noteCapturePolicy(ua('Mozilla/5.0 (X11; Linux x86_64)'), doc)
+  assert.equal(pill.textContent, CAPTURE_VISIBLE_NOTICE)
+  assert.equal(doc.documentElement.dataset.fatfishCapturePolicy, 'linux')
+  assert.match(pill.style.cssText, /pointer-events:none/)
+  assert.equal(noteCapturePolicy(ua('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'), doc), null, 'only once')
+  // Windows adds nothing at all.
+  const winDoc = { documentElement: { dataset: {} }, body: { appendChild: () => {} }, createElement: () => ({}), getElementById: () => null }
+  assert.equal(noteCapturePolicy(ua('Mozilla/5.0 (Windows NT 10.0)'), winDoc), null)
+  assert.equal(winDoc.documentElement.dataset.fatfishCapturePolicy, 'windows')
 })
 
 /* ------------------------------------------------------------------ */

@@ -5,7 +5,9 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { sendBytes, sendJson, sendText } from '../http.js'
-import { TYPES, desktopModelUrl, readModel3, safeRelativePath } from '../model-assets.js'
+import {
+  TYPES, desktopModelUrl, isModelEntryName, readModel3, resolveModelFile, safeRelativePath,
+} from '../model-assets.js'
 
 export function createAssetHandlers(ctx) {
   const { auth, settings, modelRoot, corePath, paths: DESKTOP_PATHS } = ctx
@@ -51,8 +53,14 @@ export function createAssetHandlers(ctx) {
       return sendJson(req, res, 400, { error: 'bad file name' })
     }
     try {
-      if (safe === settings.modelFile || safe.endsWith('.model3.json')) {
-        const json = await readModel3(modelRoot, safe, desktopModelUrl)
+      // H30: the page asks for the stable ASCII name (`fatfish.model3.json`);
+      // the host resolves it against the files that actually exist, so an
+      // install that still ships `大肥鱼.model3.json` keeps working — and a
+      // filesystem that mangled the CJK name can be fixed by renaming the file
+      // without touching the page or the URL.
+      if (safe === settings.modelFile || isModelEntryName(safe)) {
+        const resolved = await resolveModelFile(modelRoot, safe)
+        const json = await readModel3(modelRoot, resolved, desktopModelUrl)
         return sendJson(req, res, 200, json)
       }
       const bytes = await readFile(file)

@@ -47,7 +47,7 @@
 export const MODEL_URL = '/api/live2d-fatfish?op=model3'
 export const CORE_URL = '/api/live2d-fatfish?op=core'
 
-import { MASK_INTERVAL_MS } from '../shared/protocol.js'
+import { MASK_INTERVAL_MS, STAGE_MAX_RENDER_DPR } from '../shared/protocol.js'
 import { createEngine } from './motion/v3/index.js'
 import { regionAt as resolveRegion } from './motion/v3/regions.js'
 import { moodHoldSeconds } from './motion/v3/body-dsl.js'
@@ -257,6 +257,13 @@ export const MOTION_SETTLE_MS = 1320
 /** Single-sourced in `shared/protocol.js`; re-exported for the tests/snapshots. */
 export { MASK_INTERVAL_MS }
 export const MASK_MAX_WIDTH = 180
+
+/** H6: one place for the canvas DPR cap (config -> shared default). */
+export function normalizeMaxRenderDpr(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return STAGE_MAX_RENDER_DPR
+  return Math.min(4, Math.max(1, n))
+}
 
 /* ---------------- gaze (measured signs) ---------------- */
 
@@ -726,6 +733,11 @@ function ensureCore(url = CORE_URL) {
 
 export async function createRenderer(container, options = {}) {
   const { onReady, onError } = options
+  // H6: the canvas resolution cap used to be the literal 2, so a 300 % display
+  // rendered at 2x and was upscaled 1.5x (soft edges). It is a config knob now:
+  // `maxRenderDpr` from the caller (host `stage.maxRenderDpr`) or the shared
+  // contract default.
+  const maxRenderDpr = normalizeMaxRenderDpr(options.maxRenderDpr)
   // R10 M6: the offline stage supplies a bundled model/core base (assets are
   // served by the app next to the page, not by a DSH host route).
   const modelUrl = typeof options.modelUrl === 'string' && options.modelUrl ? options.modelUrl : MODEL_URL
@@ -746,7 +758,7 @@ export async function createRenderer(container, options = {}) {
       antialias: true,
       autoDensity: true,
       autoStart: true,
-      resolution: Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2),
+      resolution: Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, maxRenderDpr),
       preference: 'webgl',
     })
     container.appendChild(app.canvas)

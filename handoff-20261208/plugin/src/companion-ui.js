@@ -17,7 +17,7 @@ export {
   CALL_FLOOR_MS, CALL_FLOOR_REDUCED_MS, CALL_GLITCH_MS, CALL_IRIS_MS, CALL_REVEAL_MS,
   CALL_RESTART_GRACE_MS, CALL_TIMEOUT_MS, FONT, MOTION, TOKENS,
 } from './companion/ui/tokens.js'
-export { ICONS, SettingsIcon, VideoCallIcon, WHALE_EMOJI_FONT, WHALE_GLYPH, WhaleMark } from './companion/ui/icons.js'
+export { ICONS, SettingsIcon, VideoCallIcon, WHALE_ICON, WhaleMark } from './companion/ui/icons.js'
 export { COMPANION_CSS } from './companion/ui/styles.js'
 export {
   PASSION_TIERS, SPEECH_GAP_PRESETS, badgeFor, callBarLabel, callBarTimerText, callButtonFor,

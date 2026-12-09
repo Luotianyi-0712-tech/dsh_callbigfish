@@ -4,19 +4,23 @@
  */
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { ROUTE, TYPES, readModel3, safeName } from '../model-assets.js'
+import { ROUTE, TYPES, readModel3, resolveModelFile, safeName } from '../model-assets.js'
 
 export function createMediaOps(ctx) {
   const { modelDir, modelFile, corePath } = ctx
 
 
   async function handleInfoGet() {
-    const model3 = path.resolve(modelDir, modelFile)
+    // H30: report the file that is actually served (ASCII canonical or the
+    // legacy CJK name), not just what the config asked for.
+    const resolved = await resolveModelFile(modelDir, modelFile)
+    const model3 = path.resolve(modelDir, resolved)
     const core = corePath ? await stat(corePath).then(() => true, () => false) : false
     return Response.json({
       ok: true,
       configured: true,
-      modelFile,
+      modelFile: resolved,
+      modelFileConfigured: modelFile,
       core,
       route: ROUTE,
       model3: await stat(model3).then(() => true, () => false),
@@ -30,7 +34,8 @@ export function createMediaOps(ctx) {
   }
 
   async function handleModel3Get() {
-    return new Response(JSON.stringify(await readModel3(modelDir, modelFile)), {
+    const resolved = await resolveModelFile(modelDir, modelFile)
+    return new Response(JSON.stringify(await readModel3(modelDir, resolved)), {
       headers: { 'content-type': TYPES['.json'], 'cache-control': 'no-store' },
     })
   }

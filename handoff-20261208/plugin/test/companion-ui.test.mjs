@@ -28,8 +28,7 @@ import {
   SettingsIcon,
   TOKENS,
   VideoCallIcon,
-  WHALE_EMOJI_FONT,
-  WHALE_GLYPH,
+  WHALE_ICON,
   WhaleMark,
   badgeFor,
   callBarLabel,
@@ -200,22 +199,27 @@ test('侧边栏镜头图标仍是内联 SVG；大肥鱼本体改成系统 🐳',
   assert.equal(typeof SettingsIcon, 'function')
   assert.equal(typeof WhaleMark, 'function')
 
-  // WhaleMark 渲染的是 emoji 字符（不是 svg / img）。
-  assert.equal(WHALE_GLYPH, '🐳')
-  assert.ok(EMOJI.test(WHALE_GLYPH))
-  assert.match(WHALE_EMOJI_FONT, /Apple Color Emoji/)
-  assert.match(WHALE_EMOJI_FONT, /Segoe UI Emoji/)
-  assert.match(WHALE_EMOJI_FONT, /Noto Color Emoji/)
-  assert.match(WHALE_EMOJI_FONT, /sans-serif$/)
+  // H28: WhaleMark 画的是内联 SVG，不再依赖系统 emoji 字体（三平台同形）。
+  assert.equal(COMPANION_UI.WHALE_GLYPH, undefined, 'emoji 常量必须删掉')
+  assert.equal(COMPANION_UI.WHALE_EMOJI_FONT, undefined, 'emoji 字体栈必须删掉')
+  assert.equal(WHALE_ICON.viewBox, '0 0 24 24')
+  assert.ok(WHALE_ICON.fills.length >= 2, '身体 + 尾鳍')
+  assert.ok(WHALE_ICON.strokes.length >= 1, '喷水线条')
+  assert.ok(!EMOJI.test(JSON.stringify(WHALE_ICON)), '图标里不许有 emoji')
+  // 身体轮廓里的第二个子路径是眼睛挖孔（evenodd），不是贴图。
+  assert.match(WHALE_ICON.fills[0].d, /a1\.1 1\.1/)
+  assert.equal(WHALE_ICON.fills[0].fillRule, 'evenodd')
   const whaleMark = sourceRegion(UI_TREE, 'export function WhaleMark', (text, start) => text.indexOf('/*', start + 10))
-  assert.match(whaleMark, /el\('span'/)
-  assert.match(whaleMark, /WHALE_GLYPH/)
-  assert.match(whaleMark, /fontSize: size/)
-  assert.match(whaleMark, /lineHeight: 1/)
-  assert.match(whaleMark, /fontFamily: WHALE_EMOJI_FONT/)
-  assert.match(whaleMark, /display: 'inline-flex'/)
-  assert.ok(!whaleMark.includes('<svg') && !whaleMark.includes("el('svg'"))
-  assert.ok(!whaleMark.includes("el('img'") && !whaleMark.includes('<img'))
+  assert.match(whaleMark, /el\('svg'/)
+  assert.match(whaleMark, /data-fatfish-whale': 'svg'/)
+  assert.match(whaleMark, /width: size/)
+  assert.match(whaleMark, /height: size/)
+  assert.match(whaleMark, /WHALE_ICON/)
+  assert.ok(!whaleMark.includes('fontSize'), '不再用字号决定大小')
+  assert.ok(!whaleMark.includes("el('span'"), '不再是 emoji 字体 span')
+  assert.ok(!EMOJI.test(whaleMark), 'WhaleMark 源码里不许有 emoji')
+  // 绑定色走 currentColor/color 参数，徽标 11px 与空态 72px 都受益。
+  assert.match(whaleMark, /color = 'currentColor'/)
   // 两处调用点保持原尺寸：空态 72 / 侧栏徽标 11。
   assert.match(UI_SRC, /el\(WhaleMark, \{ size: 72 \}\)/)
   assert.match(UI_SRC, /el\(WhaleMark, \{ size: 11, color: TOKENS\.signal \}\)/)
@@ -377,7 +381,7 @@ test('通话页自动开呼、零设置、未绑定给鲸鱼空态', () => {
   assert.match(UI_SRC, /打开会话/)
   assert.match(UI_SRC, /去挑一条会话/)
   assert.match(UI_SRC, /WhaleMark/)
-  assert.match(UI_SRC, /WHALE_GLYPH/)
+  assert.match(UI_SRC, /WHALE_ICON/)
   assert.match(CALL_PAGE_SRC, /data-fatfish-call-phase/)
   for (const forbidden of [
     'live2d-model-select',

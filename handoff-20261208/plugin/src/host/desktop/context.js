@@ -143,6 +143,9 @@ export function createDesktopContext(config = {}, bridge = null, deps = {}) {
       // P2: the desktop stage reads its fps tiers from here (one source of
       // truth shared with the host/web bundle).
       perf: perfFromConfig(config),
+      // H6: the canvas resolution cap lives in host config (`stage.maxRenderDpr`),
+      // so a 200 %/300 % display can be tuned without a rebuild.
+      maxRenderDpr: settings.maxRenderDpr,
       // W3 closure: the newest interaction the host actually consumed. Proof
       // that a desktop tap did not disappear into a dead loop.
       lastInteractionAt: interactionLastAt(),

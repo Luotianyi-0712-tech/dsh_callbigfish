@@ -167,7 +167,8 @@ test('resolveOfflineConfig detects the flag and builds bundled URLs', () => {
   assert.equal(config.enabled, true)
   assert.equal(config.assetBase, '/offline')
   assert.equal(config.label, '离线')
-  assert.equal(config.modelUrl, `/offline/model/${encodeURIComponent('大肥鱼.model3.json')}`)
+  // H30: ASCII canonical URL; the host/offline bundle resolves the real file.
+  assert.equal(config.modelUrl, '/offline/model/fatfish.model3.json')
   assert.equal(config.coreUrl, '/offline/core/live2dcubismcore.min.js')
   // Defaults when the injected object is sparse.
   const bare = resolveOfflineConfig({ __FATFISH_OFFLINE__: {} })
@@ -179,10 +180,10 @@ test('resolveOfflineConfig detects the flag and builds bundled URLs', () => {
 })
 
 test('rewriteAssetUrl maps host asset routes onto the bundled base', () => {
-  assert.equal(rewriteAssetUrl('/api/live2d-fatfish?op=model3', '/offline'), `/offline/model/${encodeURIComponent('大肥鱼.model3.json')}`)
+  assert.equal(rewriteAssetUrl('/api/live2d-fatfish?op=model3', '/offline'), '/offline/model/fatfish.model3.json')
   assert.equal(rewriteAssetUrl('/api/live2d-fatfish?op=core', '/offline'), '/offline/core/live2dcubismcore.min.js')
   assert.equal(rewriteAssetUrl('/api/live2d-fatfish?op=file&name=textures/a.png', '/offline'), '/offline/model/textures/a.png')
-  assert.equal(rewriteAssetUrl('/api/live2d-fatfish?op=model3'), '/desktop/live2d/model/%E5%A4%A7%E8%82%A5%E9%B1%BC.model3.json')
+  assert.equal(rewriteAssetUrl('/api/live2d-fatfish?op=model3'), '/desktop/live2d/model/fatfish.model3.json')
   assert.equal(rewriteAssetUrl('https://example.invalid/x', '/offline'), 'https://example.invalid/x')
 })
 

@@ -447,11 +447,11 @@ test('buildMemoryBrief is capped, includes cursor/ mood, and excludes inference'
 test('buildMemoryBrief redacts paths/secrets/emails/phones/URLs', () => {
   const clock = clockAt()
   const store = createMemoryStore({ dir: tempDir(), clock: clock.now })
-  const secretText = '密钥 sk-abcdefghijklmnop 在 /home/luo/private/secret.txt，邮箱 someone@example.com，电话 13800138000，链接 https://secret.example/key'
+  const secretText = '密钥 sk-abcdefghijklmnop 在 /home/user/private/secret.txt，邮箱 someone@example.com，电话 13800138000，链接 https://secret.example/key'
   store.remember({ layer: 'longTerm', kind: 'fact', text: secretText, evidence: userSaid(clock.now()) })
   const brief = buildMemoryBrief(store, { now: clock.now() })
   assert.ok(!brief.text.includes('sk-abcdefghijklmnop'))
-  assert.ok(!brief.text.includes('/home/luo'))
+  assert.ok(!brief.text.includes('/home/user'))
   assert.ok(!brief.text.includes('someone@example.com'))
   assert.ok(!brief.text.includes('13800138000'))
   assert.ok(!brief.text.includes('secret.example'))

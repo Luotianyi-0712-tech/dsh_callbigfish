@@ -22,6 +22,9 @@ import {
   createDesktopRoutes, desktopSettings, foldBusState, frameToSse, resolveDesktopBindToken,
 } from '../routes.js'
 import { createCueBus } from '../bridge/cue-bus.js'
+import {
+  MODEL_FILE_CANDIDATES, MODEL_FILE_LEGACY, MODEL_FILE_NAME, isModelEntryName, resolveModelFileName,
+} from '../shared/model-file.js'
 
 const TOKEN = 'test-bind-token-0123456789abcdef012345'
 const MODEL_FILE = '大肥鱼.model3.json'
@@ -352,6 +355,80 @@ test('model3 is served with FileReferences rewritten onto the desktop prefix', a
   } finally {
     await server.close()
     rmSync(modelDir, { recursive: true, force: true })
+  }
+})
+
+/** H30: the pure candidate rule the HTTP resolution above is built on. */
+test('H30 · resolveModelFileName prefers ASCII, then the shipped CJK name', () => {
+  const present = names => name => names.includes(name)
+  // Fresh install (ASCII file on disk).
+  assert.equal(resolveModelFileName(MODEL_FILE_NAME, present([MODEL_FILE_NAME])), MODEL_FILE_NAME)
+  // Old install: only the CJK file exists -> the ASCII request resolves to it.
+  assert.equal(resolveModelFileName(MODEL_FILE_NAME, present([MODEL_FILE_LEGACY])), MODEL_FILE_LEGACY)
+  // Both files exist: ASCII wins (the canonical name).
+  assert.equal(resolveModelFileName(MODEL_FILE_NAME, present(MODEL_FILE_CANDIDATES)), MODEL_FILE_NAME)
+  // Nothing exists: the request is returned unchanged so the 404 names it.
+  assert.equal(resolveModelFileName(MODEL_FILE_NAME, present([])), MODEL_FILE_NAME)
+  // An owner-configured custom entry name is honoured when it exists.
+  assert.equal(resolveModelFileName('custom.model3.json', present(['custom.model3.json'])), 'custom.model3.json')
+  // Junk input falls back to the canonical name / a safe probe.
+  assert.equal(resolveModelFileName(null, null), MODEL_FILE_NAME)
+  assert.equal(resolveModelFileName('  ', present([])), MODEL_FILE_NAME)
+  assert.equal(MODEL_FILE_NAME, 'fatfish.model3.json')
+  assert.equal(MODEL_FILE_LEGACY, '大肥鱼.model3.json')
+  assert.ok(isModelEntryName('fatfish.model3.json') && isModelEntryName('x/y/大肥鱼.model3.json'))
+  assert.ok(!isModelEntryName('model.moc3') && !isModelEntryName(''))
+  // The ASCII name is pure ASCII (that is the whole point of H30).
+  assert.match(MODEL_FILE_NAME, /^[\x20-\x7e]+$/)
+})
+
+/**
+ * H30: the desktop page always asks for the ASCII name; the host resolves it to
+ * the file that actually exists. Real temporary directories, real HTTP — the
+ * two layouts (new ASCII install / old shipped CJK install) must both serve.
+ */
+test('H30 · the ASCII model URL resolves an ASCII or a legacy CJK model file', async () => {
+  const ASCII_PATH = '/desktop/live2d/model/fatfish.model3.json'
+  const payload = {
+    Version: 3,
+    FileReferences: { Moc: 'model.moc3', Textures: ['textures/tex_00.png'] },
+  }
+  const layouts = [
+    { tag: 'ascii', file: 'fatfish.model3.json' },
+    { tag: 'legacy', file: '大肥鱼.model3.json' },
+  ]
+  for (const layout of layouts) {
+    const modelDir = mkdtempSync(path.join(os.tmpdir(), `fatfish-h30-${layout.tag}-`))
+    writeFileSync(path.join(modelDir, layout.file), JSON.stringify(payload))
+    writeFileSync(path.join(modelDir, 'model.moc3'), Buffer.from([0x6d, 0x6f, 0x63, 0x33]))
+    mkdirSync(path.join(modelDir, 'textures'))
+    writeFileSync(path.join(modelDir, 'textures', 'tex_00.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    // The config keeps the default (ASCII); the on-disk name is what varies.
+    const config = makeConfig(modelDir)
+    delete config.modelFile
+    const built = createDesktopRoutes(config, null)
+    const server = await startServer(built)
+    try {
+      const cookie = await bindCookie(server.port)
+      const response = await httpRequest(server.port, { path: ASCII_PATH, headers: { cookie } })
+      assert.equal(response.status, 200, `${layout.tag}: ASCII URL must serve`)
+      const json = JSON.parse(response.text)
+      assert.equal(json.FileReferences.Moc, '/desktop/live2d/model/model.moc3')
+      assert.deepEqual(json.FileReferences.Textures, ['/desktop/live2d/model/textures/tex_00.png'])
+
+      // The old name is still served directly (bookmarks / offline bundles).
+      const legacyPath = `/desktop/live2d/model/${encodeURIComponent('大肥鱼.model3.json')}`
+      const legacy = await httpRequest(server.port, { path: legacyPath, headers: { cookie } })
+      assert.equal(legacy.status, 200, `${layout.tag}: legacy URL must still serve`)
+
+      // /info names the configured default (the stable ASCII URL).
+      const info = JSON.parse((await httpRequest(server.port, { path: '/desktop/live2d/info', headers: { cookie } })).text)
+      assert.equal(info.model.file, 'fatfish.model3.json')
+      assert.equal(info.model.url, ASCII_PATH)
+    } finally {
+      await server.close()
+      rmSync(modelDir, { recursive: true, force: true })
+    }
   }
 })
 
