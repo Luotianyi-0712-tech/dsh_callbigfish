@@ -33,6 +33,10 @@ export function createCompanionSay({
 } = {}) {
   // text -> { id, at }; pruned on every call, so it cannot grow without bound.
   const recent = new Map()
+  // Two different lines may share the injected clock's millisecond (the test
+  // harness calls say() back-to-back). Keep the `sp-test-<number>` shape but
+  // make the id strictly increasing so the 10 s dedupe cannot collapse them.
+  let lastIdAt = 0
   const windowMs = Number.isFinite(dedupeMs) && dedupeMs >= 0 ? dedupeMs : COMPANION_SAY_DEDUPE_MS
   const limit = Number.isInteger(maxChars) && maxChars > 0 ? maxChars : COMPANION_SAY_MAX_CHARS
 
@@ -60,7 +64,8 @@ export function createCompanionSay({
     }
     const previous = recent.get(text)
     if (previous) return { ok: true, deduped: true, id: previous.id, at: previous.at, status: 200 }
-    const id = `sp-test-${at}`
+    lastIdAt = Math.max(at, lastIdAt + 1)
+    const id = `sp-test-${lastIdAt}`
     const cue = {
       type: 'cue',
       data: {
