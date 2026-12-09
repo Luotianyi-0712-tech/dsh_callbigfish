@@ -22,6 +22,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+// W7: client.js is a facade over src/stage-app/ — read the tree, not one file.
+import { readSourceTree } from '../test/_source-tree.mjs'
+
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN = path.resolve(HERE, '..')
 const REPO = path.resolve(PLUGIN, '..')
@@ -133,7 +136,7 @@ check('stage-director.js isolates companion + ignored sessions', () => {
 })
 
 check('client.js drops the screen runtime and uses CompanionPanel', () => {
-  const source = read(PLUGIN, 'src/client.js')
+  const source = readSourceTree(['src/client.js', 'src/stage-app']).text
   assert(!/from\s*'\.\/screen-runtime\.js'/.test(source), 'client.js still imports screen-runtime.js')
   assert(!/createScreenRuntime\s*\(/.test(source), 'client.js still instantiated the screen runtime')
   assert(/createCompanionPoll\s*\(/.test(source), 'companion poll missing')
