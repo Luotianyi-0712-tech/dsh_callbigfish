@@ -73,7 +73,31 @@ const psCommand = [
   "-WindowStyle Hidden",
   "| Select-Object -ExpandProperty Id",
 ].join(' ')
-const pid = Number(execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', psCommand], { encoding: 'utf8', env: { ...process.env, DSH_PROFILE: profile } }).trim())
+// PowerShell occasionally keeps the execFileSync stdout pipe open after
+// Start-Process returns; give it a hard 15 s ceiling and discover the listener
+// PID from netstat instead of failing the whole run.
+function listenerPid() {
+  try {
+    const rows = execFileSync('cmd.exe', ['/d', '/s', '/c', 'netstat -ano -p tcp'], { encoding: 'utf8' })
+    for (const line of rows.split(/\r?\n/)) {
+      const m = /^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$/i.exec(line)
+      if (m && Number(m[1]) === port) return Number(m[2])
+    }
+  } catch {}
+  return 0
+}
+let pid = 0
+try {
+  pid = Number(execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', psCommand], { encoding: 'utf8', timeout: 15000, env: { ...process.env, DSH_PROFILE: profile } }).trim())
+} catch {
+  // Start-Process already launched the detached server; find it below.
+}
+if (!Number.isInteger(pid) || pid <= 0) {
+  for (let attempt = 0; attempt < 10 && !pid; attempt += 1) {
+    await sleep(500)
+    pid = listenerPid()
+  }
+}
 
 const startedAt = new Date().toISOString()
 const deadline = Date.now() + 120000
@@ -87,11 +111,10 @@ while (Date.now() < deadline) {
   const match = /https?:\/\/\S+/.exec(text)
   if (match) {
     url = match[0]
-    try {
-      const probe = await fetch('http://127.0.0.1:' + port + '/', { redirect: 'manual', signal: AbortSignal.timeout(3000) })
-      listening = probe.status > 0
-      if (listening) break
-    } catch { /* 还没接上 HTTP，继续等 */ }
+    // 端口 + 启动日志里的 token URL 双重确认；不要用 fetch()——DSH 的
+    // 401 challenge 在个别 undici 版本里会把无 body 的探测挂住。
+    listening = await portOpen(port)
+    if (listening) break
   }
   if (!pidAlive(pid)) break
 }
