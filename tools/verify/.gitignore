@@ -1,0 +1,7 @@
+# 验收脚本的临时产物：构建 tgz / 运行日志 / 服务器 pid 记录 / 本地 chrome profile
+.artifacts/
+.runtime/
+*.tgz
+*.log
+*.pid
+node_modules/
