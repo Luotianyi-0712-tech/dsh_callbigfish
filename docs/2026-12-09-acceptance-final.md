@@ -437,3 +437,81 @@ Web：真 Chrome + 真点击 + 4 图 PASS。桌面：只验“桌面页在 Chrom
 2. 历史 token 仍建议轮换（git 历史 16aa4ee 仍有旧值；交付 patch 已打码）。
 
 > 补复核段由同一验收员追加；未改任何源码/测试/脚本，未 commit。
+
+---
+
+## 补复核（壳 diagnose，2026-12-09 19:52）
+
+> 复核人：accept-final（同一独立验收员）；对象：提交 8fd94a4 记录的壳 release exe `--diagnose` 隔离实跑；证据目录 E:\root\evidence\live2d-fatfish\20261209-1948-shell-diagnose。
+> 只追加；总体结论仍为 **PASS，可交用户审核**（与 R7 一致）。
+
+### R8. `--diagnose` 真实进程产物核对 —— PASS
+
+证据文件（我自行哈希，与 FatFishTest 就地文件比对一致）：
+
+| 文件 | 字节 | sha256 |
+|---|---:|---|
+| fatfish-diag.json | 1,347 | `a41f4d5d050cb744309953b27fa39bfed88c8d82880c9099577b7b231a7916a8`（与 E:\apps\FatFishTest\temp\fatfish-diag.json 同哈希） |
+| fatfish-shell.log | 1,329 | `3d857c1fdb65e93b311a12f1276cc9def01d9caa0b9454d9e79bec94309c8179`（与 FatFishTest\temp 就地日志同哈希） |
+
+JSON 关键字段逐项核对（全部符合 Lead 描述）：
+
+| 字段 | 实测 | 判定 |
+|---|---|---|
+| mode | `diagnose` | ✓ |
+| exe | `E:\apps\FatFishTest\fatfish-shell.exe` | ✓（不是用户 E:\apps\FatFish 的 exe） |
+| monitor | `\\.\DISPLAY5` | ✓ |
+| scaleFactor | `1.5`（state.dpi=144） | ✓ |
+| workArea | `{w:2560,h:1528,x:0,y:0}`（物理 px；换算 CSS 1706.7×1018.7，与既有矩阵 1707×1019 一致） | ✓ |
+| window | `960×1200` = 640×800 CSS × 1.5 | ✓ |
+| window 位置 | x=1600, y=328（在 2560×1528 工作区内） | ✓ |
+| target | `url host=127.0.0.1 path=/` | ✓（日志另证 `origin guard: trusted_origin=http://127.0.0.1:3123`） |
+| hosts | path=null、hostCount=0、active=env、仅 selfcheck | ✓（隔离配置下未读用户 hosts） |
+| presence | `E:\apps\FatFishTest\localappdata\dsh\fatfish-presence.json`，status=missing | ✓（隔离目录，未碰用户 presence） |
+| state path | `E:\apps\FatFishTest\appdata\fatfish-shell\stage-state.json` | ✓ |
+| autostart 字段 | `E:\apps\FatFish\fatfish-shell.exe`（读取到的用户现有项，未写入） | ✓ |
+
+真实进程 provenance：
+
+- 日志首行 `1796816911015 booting ... shell=2.1.0`，该 epoch 毫秒 = **2026-12-09 19:48:31.015 +08:00**，与证据文件 mtime 19:48:31 一致；随后 `session: id=2`、`cli: diagnose=true`、`window style: hwnd=7014232 ...`、`monitor: name=Some("\\\\.\\DISPLAY5") scale=1.50 work=(0,0) 2560x1528`、`startup geometry: state=(1600,328) 960x1200 ...`、`diagnose: wrote ... (1347 bytes)`（与 JSON 字节数一致）、`diagnose: exiting 0`。
+- 不是手写 JSON：`diagnose: wrote ... (1347 bytes)` 的字节数与磁盘文件完全一致，且证据副本与 FatFishTest 就地文件同哈希；日志出现真实 HWND（7014232）、真实显示器名与缩放、WebView 启动（`bundled url captured=about:blank` → `bundled index=http://tauri.localhost/index.html`）。
+- 进程已正常退出：当前无 fatfish-shell 进程（Get-Process 为空），`diagnose: exiting 0` 对应 exit 0。
+
+### R9. 隔离与“未改用户配置/自启”核对 —— PASS
+
+| 项 | 实测 | 判定 |
+|---|---|---|
+| 用户 hosts.json | `C:\Users\luo\AppData\Roaming\fatfish-shell\hosts.json`：1,339 B，mtime **2026-12-08 22:11:41**，sha256 `da722256…391e` | 诊断前时间，未被改 |
+| 用户 stage-state.json | 328 B，mtime **2026-12-09 09:28:36**，sha256 `f8d4dd24…2739c` | 诊断前时间，未被改 |
+| 用户自启 | HKCU Run 的 `FatFish` 仍为 `"E:\apps\FatFish\fatfish-shell.exe"`（与 JSON 读出值一致，未变成 FatFishTest） | 未被改 |
+| 用户壳 exe | 5,208,064 B / `ef8406a6…e4be4` / 2026-12-07 23:00 | 未被替换 |
+| 隔离目录 | `E:\apps\FatFishTest\{appdata,localappdata,temp}`，19:48:30–32 创建；只含 stage-state.json、Microsoft\Windows\Caches、fatfish-diag.json、fatfish-shell.log | 全部写入隔离目录 |
+| 用户 presence | `C:\Users\luo\AppData\Local\dsh\fatfish-presence.json` 的 19:51 mtime 是用户正在运行的 DSH(pid 12840) 心跳，不是 diagnose（diagnose 的 presence 路径指向 FatFishTest/localappdata 且 status=missing） | 未被碰 |
+
+代码级佐证（main.rs）：
+
+- `if cli.diagnose { … diagnose_json(…) … app.handle().exit(0); return }`（:3391-3412）——写 JSON 后立即退出，**不进入 tray 构建/交互**。
+- `if !cli.spike && !cli.diagnose { repair_hosts_labels_on_disk("startup") }`（:3473-3474）——诊断模式不改用户 hosts。
+- `if !cli.spike && !cli.diagnose && !explicit_target { spawn_presence_discovery() }`（:3495-3496）——诊断模式不启动 presence 发现。
+- 首次安装默认自启分支含 `&& !cli.diagnose`（:3264）——诊断模式不会写自启。
+- `--diagnose` 还刻意跳过单实例互斥（:3644-3646），所以能与用户壳并存；本次用户壳未运行，也未受影响。
+
+### R10. 仍属“未验”的部分（必须保留）
+
+`--diagnose` 只证明：**新 release exe 能真实启动、创建窗口、读取真实显示器/DPI/工作区、按 640×800×1.5 计算 960×1200 窗口、解析目标 URL，并在隔离配置下写出诊断 JSON 后 exit 0**。
+
+以下仍**未验**（诊断模式在写 JSON 后立即退出，日志在 `bundled index=…` 之后没有导航到 stage、没有 fit_window 调用、没有托盘/菜单/点击）：
+
+- 托盘图标/菜单/自启开关的实际交互；
+- WebView 真正加载 stage 页面并显示鱼（日志只到 bundled index，未导航到 127.0.0.1 target）；
+- `fit_window`/拖拽/缩放/跨屏 fit 的真机行为；
+- 通话 HUD 的点击（`live2d-call-open`、挂断）与桌面壳内设置页；
+- 双屏/负坐标/无显示器真机（本机单屏）。
+
+因此本轮把“壳 release 构建 + 启动/几何快照”从未验提升为 **PASS**，但**不能**把“桌面壳运行时”整体标 PASS。若用户要求运行时签收，建议用 FatFishTest 旁路环境继续启动一次正常模式（不写用户 autostart），按“stage ready → fit/缩放 → 通话 HUD 点击”截图；不要直接覆盖用户 exe。
+
+### R11. 补复核后总体结论
+
+**仍为 PASS，可交用户审核。** 本轮新增证据闭合了“release exe 只是产物、没启动过”的缺口（diagnose 真实进程启动 + 隔离配置 + 正确几何/目标 + 用户配置未动）；F-1/F-2、H29、68/68 等既有结论不变。保留的未验项（tray/WebView 导航/fit/通话点击/双屏真机）已明确列出，不折算 PASS。
+
+> 补复核（壳 diagnose）段由同一验收员追加；未改任何源码/测试/脚本，未 commit。
