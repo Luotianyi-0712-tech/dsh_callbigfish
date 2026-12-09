@@ -88,7 +88,7 @@ while (Date.now() < deadline) {
   if (match) {
     url = match[0]
     try {
-      const probe = await fetch('http://127.0.0.1:' + port + '/', { redirect: 'manual' })
+      const probe = await fetch('http://127.0.0.1:' + port + '/', { redirect: 'manual', signal: AbortSignal.timeout(3000) })
       listening = probe.status > 0
       if (listening) break
     } catch { /* 还没接上 HTTP，继续等 */ }
