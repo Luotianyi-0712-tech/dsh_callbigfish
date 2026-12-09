@@ -24,7 +24,7 @@ d61df56 W8  start-web 就绪探测超时
 eaa33c3 W5a 语音/OCR/扩展/壳去作者机器假设
 c7d6707 W3  routes.js → 26 行门面 + src/host 31 模块
 211d1f5 W2  公共值/工具单一来源
-9186f33 W1  删死代码（净 −3,801 行）
+9186f33 W1  删死代码（生产源码 −3,230 行；含测试/脚本/vendor 的 tracked diff 为 +1,849/−4,277）
 9cbed1a W8  独立 DSH + Chrome CDP 验收环境
 42f4258 W0  测试解锁与跨平台，68/68
 ```
