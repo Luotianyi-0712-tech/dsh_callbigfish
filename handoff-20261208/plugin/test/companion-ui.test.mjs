@@ -568,8 +568,8 @@ test('说话间隔可写且有倒计时：关闭 / 15 秒 / 30 秒 / 1 分钟 / 
   assert.equal(silentReasonText(''), '')
   // 旧的 runtime-only companion-gap 接口删掉了。
   assert.ok(!UI_SRC.includes('companion-gap'))
-  assert.ok(!ROUTES_SRC.includes("op === 'companion-gap'"))
-  assert.match(ROUTES_SRC, /op === 'companion-settings'/)
+  assert.ok(!ROUTES_SRC.includes("'companion-gap'"))
+  assert.match(ROUTES_SRC, /'companion-settings':/)
 })
 
 

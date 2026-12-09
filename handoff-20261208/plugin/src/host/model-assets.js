@@ -1,0 +1,75 @@
+/*
+ * Model asset helpers shared by the Web model ops (op=model3|file) and the
+ * desktop asset route (/desktop/live2d/model/*). The model stays outside the
+ * plugin package: the owner supplies a directory and we only read it.
+ */
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { DESKTOP_PATHS } from './desktop-paths.js'
+
+const ROUTE = '/api/live2d-fatfish'
+const MODEL_FILE = '大肥鱼.model3.json'
+
+const TYPES = {
+  '.json': 'application/json; charset=utf-8',
+  '.moc3': 'application/octet-stream',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.js': 'text/javascript; charset=utf-8',
+}
+
+function safeName(name) {
+  if (typeof name !== 'string' || name.length === 0 || name.length > 300) return null
+  if (name.includes('\\') || name.includes('\0') || name.startsWith('/')) return null
+  if (name.split('/').some(part => part === '..' || part === '.')) return null
+  if (!Object.hasOwn(TYPES, path.extname(name).toLowerCase())) return null
+  return name
+}
+
+async function readModel3(root, modelFile, toUrl = name => `${ROUTE}?op=file&name=${encodeURIComponent(name)}`) {
+  const file = path.resolve(root, modelFile)
+  if (!file.startsWith(path.resolve(root) + path.sep)) throw new Error('model file escapes modelDir')
+  const json = JSON.parse(await readFile(file, 'utf8'))
+  const fileUrl = toUrl
+  const refs = json.FileReferences || {}
+  if (refs.Moc) refs.Moc = fileUrl(refs.Moc)
+  if (Array.isArray(refs.Textures)) refs.Textures = refs.Textures.map(fileUrl)
+  for (const key of ['Physics', 'DisplayInfo', 'Pose', 'UserData']) {
+    if (typeof refs[key] === 'string') refs[key] = fileUrl(refs[key])
+  }
+  for (const group of Object.values(refs.Motions || {})) {
+    for (const motion of group) if (motion && typeof motion.File === 'string') motion.File = fileUrl(motion.File)
+  }
+  for (const expression of refs.Expressions || []) {
+    if (expression && typeof expression.File === 'string') expression.File = fileUrl(expression.File)
+  }
+  return json
+}
+
+/** A model reference under the desktop prefix (`sub/dir/name.ext` kept). */
+function desktopModelUrl(name) {
+  return `${DESKTOP_PATHS.model}/${String(name).split('/').map(encodeURIComponent).join('/')}`
+}
+
+/** Relative path that cannot escape its root; null when unsafe. */
+function safeRelativePath(name) {
+  if (typeof name !== 'string' || !name || name.length > 400) return null
+  if (name.includes('\\') || name.includes('\0') || name.startsWith('/')) return null
+  const parts = name.split('/')
+  if (parts.some(part => part === '' || part === '.' || part === '..')) return null
+  return parts.join('/')
+}
+
+/** `a/b/c.png` -> `a/b/c.png` with each segment percent-encoded. */
+function encodeModelPath(name) {
+  return String(name).split('/').map(encodeURIComponent).join('/')
+}
+
+export {
+  ROUTE, MODEL_FILE, TYPES, safeName, readModel3,
+  desktopModelUrl, safeRelativePath, encodeModelPath,
+}
