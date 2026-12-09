@@ -142,7 +142,12 @@ export function createCompanionRuntime({
     timeoutMs: Number.isFinite(companion.capture?.timeoutMs) ? companion.capture.timeoutMs : undefined,
     logger,
   })
-  const vision = createVision({ ctx, config: { vision: objectOf(companion.vision) }, logger, now })
+  const vision = createVision({
+    ctx,
+    config: { vision: objectOf(companion.vision), language: typeof companion.language === 'string' ? companion.language : undefined },
+    logger,
+    now,
+  })
 
   let session = null
   let browser = null

@@ -445,6 +445,16 @@ await test('vision: auto picks the registered vision_analyze tool and deletes th
   assert.equal(harness.calls[0].arguments.question.includes('只描述这一帧'), true)
 })
 
+await test('vision: H29 English companion gets an English prompt (config beats env)', async () => {
+  const harness = makeToolCtx({ result: toolResult('[vision] a/b analyzed /tmp/x.jpg\n\n{"scene":"game","comment":"He just cleared the boss.","intensity":7,"gist":"boss cleared"}') })
+  const vision = createVision({ ctx: harness.ctx, config: { language: 'en' } })
+  const reading = await vision.analyze({ jpegBase64: JPEG_B64 })
+  assert.equal(reading.scene, 'game')
+  assert.equal(reading.comment, 'He just cleared the boss.')
+  assert.equal(harness.calls[0].arguments.question.includes('Describe only this frame'), true)
+  assert.equal(harness.calls[0].arguments.question.includes('只描述这一帧'), false)
+})
+
 await test('vision: tool backend tolerates a bare sentence and strips the tool header', async () => {
   const harness = makeToolCtx({
     result: toolResult('[vision] a/b analyzed /tmp/x.jpg\n\n画面里有人在跑步'),

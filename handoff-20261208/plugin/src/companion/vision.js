@@ -36,6 +36,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { normalizeScene } from './scene-policy.js'
+import { resolveLanguage } from '../../shared/language.js'
 import { raceTimeout } from '../shared/util/async.js'
 
 const BACKENDS = new Set(['auto', 'tool', 'command', 'llm', 'off'])
@@ -54,6 +55,18 @@ const DEFAULT_PROMPT = [
   '- intensity 是 0–10 的整数：0=静态页面/菜单，5=普通，10=高能画面；',
   '- gist ≤60 字，写这一帧在发生什么，留给下一轮的你看。',
   '只输出这个 JSON，不要解释、不要代码围栏。',
+].join('\n')
+
+/** H29: the same vision contract, in the companion's language. */
+const DEFAULT_PROMPT_EN = [
+  'You are the chibi whale "Da Fei Yu" perched on the owner\'s desktop. Glance at this frame and say one concrete, short line.',
+  'Describe only this frame. Do not guess the plot or foreshadow what happens next.',
+  'Return strict JSON: {"scene":"...","comment":"...","intensity":5,"gist":"..."}',
+  '- scene must be one of comedy|sad|thriller|action|romance|game|study|coding|music|unknown;',
+  '- comment <= 80 characters; say what is happening, not "you are watching a video";',
+  '- intensity is an integer 0-10: 0=static page/menu, 5=ordinary, 10=high-energy;',
+  '- gist <= 60 characters; what is happening in this frame, for the next turn.',
+  'Output only that JSON, no prose and no code fence.',
 ].join('\n')
 
 function sectionOf(config, key) {
@@ -225,7 +238,11 @@ export function createVision({
   const timeoutMs = Number.isFinite(cfg.timeoutMs) && cfg.timeoutMs > 0 ? cfg.timeoutMs : 20000
   const model = typeof cfg.model === 'string' && cfg.model.trim() ? cfg.model.trim() : null
   const provider = typeof cfg.provider === 'string' && cfg.provider.trim() ? cfg.provider.trim() : null
-  const basePrompt = typeof cfg.prompt === 'string' && cfg.prompt.trim() ? cfg.prompt.trim() : DEFAULT_PROMPT
+  // H29: the prompt language follows the companion language unless the host
+  // supplies its own prompt. Chinese stays the default for the existing persona.
+  const language = resolveLanguage({ configured: cfg.language || config.language })
+  const promptForLanguage = language === 'en' ? DEFAULT_PROMPT_EN : DEFAULT_PROMPT
+  const basePrompt = typeof cfg.prompt === 'string' && cfg.prompt.trim() ? cfg.prompt.trim() : promptForLanguage
 
   let callSeq = 0
   let calls = 0
