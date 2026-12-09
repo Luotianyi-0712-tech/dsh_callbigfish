@@ -16,26 +16,14 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
 
+import { resolveStateDir } from './state-dir.js'
+
 export const EXT_TOKEN_FILE = 'ext-token'
 export const EXT_TOKEN_MIN_CHARS = 16
 /** A fact older than this is stale (§P3-A reports at 1 Hz). */
 export const VIDEO_FRESH_MS = 5000
 const MAX_URL = 2048
 const MAX_TITLE = 300
-
-function resolveStateDir(stateDir) {
-  const raw = typeof stateDir === 'string' && stateDir.trim() ? stateDir.trim() : ''
-  if (!raw) return null
-  let expanded = raw
-  if (expanded === '~' || expanded.startsWith('~/')) {
-    expanded = path.join(process.env.HOME || process.env.USERPROFILE || '', expanded.slice(1))
-  }
-  expanded = expanded.replace(/%([^%]+)%/g, (match, name) => {
-    const value = process.env[name]
-    return typeof value === 'string' && value ? value : match
-  })
-  return path.resolve(expanded)
-}
 
 function boundedNumber(value, fallback, min, max) {
   const n = Number(value)

@@ -19,6 +19,7 @@
  * 直接 import。宿主是通话状态的唯一时钟：计时文案读 `since` / `durationMs`，客户端
  * 从不自己累加秒数。
  */
+import { FONT_STACK } from '../shared/typography.js'
 import { callClockText } from '../bridge/companion-status.js'
 import { CALL_FX_MS, CALL_STAGE_CSS, playCallFx } from './call-fx.js'
 
@@ -55,7 +56,8 @@ export const CALL_REVEAL_MS = 480
 /** 动效时长（ms）：hover / panel / iris（= 接通特效全长）/ ring loop。 */
 export const MOTION = Object.freeze({ hover: 120, panel: 220, iris: CALL_FX_MS, ring: 1200 })
 
-export const FONT = '"PingFang SC", "Microsoft YaHei", -apple-system, sans-serif'
+/** Kept as the panel's name for the shared stack (`shared/typography.js`). */
+export const FONT = FONT_STACK
 
 /** 通话页状态机常量（导出给测试与桌面侧复用）。 */
 export const CALL_FLOOR_MS = 1500

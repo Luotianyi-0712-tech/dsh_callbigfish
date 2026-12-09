@@ -2,7 +2,7 @@ import { z } from 'zod'
 import path from 'node:path'
 import { createTool } from './tool.js'
 import { foldPerformanceEvent } from './director.js'
-import { SYSTEM_PROMPT } from './contract.js'
+import { SYSTEM_PROMPT, CALL_STATES } from './contract.js'
 import {
   registerModelRoute, createCompanionFeed, desktopSettings, resolveDesktopBindToken,
   ensureDesktopGrantFile, DESKTOP_STAGE_VERSION,
@@ -64,7 +64,7 @@ export const performanceViewSchema = z.object({
  * The client only reads it: badge/bound/missed are decided by the host.
  */
 export const companionCallSchema = z.object({
-  state: z.enum(['idle', 'ringing', 'active', 'ended', 'missed']),
+  state: z.enum(CALL_STATES),
   since: z.number().nullable(),
   durationMs: z.number().nonnegative(),
   sessionId: z.string().nullable(),

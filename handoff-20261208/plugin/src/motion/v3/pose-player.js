@@ -13,10 +13,10 @@
  */
 import { stepSpring, springForTransition } from './spring.js'
 import { NEUTRAL, BODY_CHANNELS } from './params.js'
+import { clamp } from '../../../shared/util/num.js'
 
 const EPS = 1e-6
 
-function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)) }
 function lerp(a, b, t) { return a + (b - a) * t }
 
 /** Full target map for a pose: pose channels over the rest state. */

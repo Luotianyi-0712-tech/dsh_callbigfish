@@ -19,19 +19,22 @@
  * `player.updateText()` (the prefix-growing path).
  */
 
+import { CALL_STATES } from '../contract.js'
+
 /** Event names we subscribe to by name (everything else is ignored). */
 const EVENTS = Object.freeze([
   'hello', 'turn', 'speech', 'plan', 'cue', 'mood', 'outfit', 'notice',
   'interaction', 'screen.request', 'call', 'video', 'screen.state', 'ping', 'bye',
 ])
 
-const CALL_STATES = new Set(['idle', 'ringing', 'active', 'ended', 'missed'])
+/** Wire-value membership; the list itself is `contract.js`'s CALL_STATES. */
+const CALL_STATE_SET = new Set(CALL_STATES)
 
 /** Normalise one host `call` frame/payload (CONTRACTS-P2P3 §P2-B). */
 function normalizeCall(value) {
   const call = value && typeof value === 'object' ? value : {}
   return {
-    state: CALL_STATES.has(call.state) ? call.state : 'idle',
+    state: CALL_STATE_SET.has(call.state) ? call.state : 'idle',
     callId: typeof call.callId === 'string' ? call.callId : null,
     sessionId: typeof call.sessionId === 'string' ? call.sessionId : null,
     since: Number.isFinite(call.since) ? call.since : null,

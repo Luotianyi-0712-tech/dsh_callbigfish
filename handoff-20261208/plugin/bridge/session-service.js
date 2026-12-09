@@ -23,6 +23,8 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 
+import { resolveStateDir } from './state-dir.js'
+
 export const SESSION_CACHE_MS = 5000
 /** §lead-fix: every host API call is bounded; a hung list() must never hang a route. */
 export const SESSION_API_TIMEOUT_MS = 2000
@@ -134,21 +136,6 @@ export function normalizeCatalog(catalog) {
       message: String(failure?.message || ''),
     })) : [],
   }
-}
-
-/** Expand `~`/`%VAR%` in a state dir (Windows profiles carry both). */
-function resolveStateDir(stateDir) {
-  const raw = typeof stateDir === 'string' && stateDir.trim() ? stateDir.trim() : ''
-  if (!raw) return null
-  let expanded = raw
-  if (expanded === '~' || expanded.startsWith('~/')) {
-    expanded = path.join(process.env.HOME || process.env.USERPROFILE || '', expanded.slice(1))
-  }
-  expanded = expanded.replace(/%([^%]+)%/g, (match, name) => {
-    const value = process.env[name]
-    return typeof value === 'string' && value ? value : match
-  })
-  return path.resolve(expanded)
 }
 
 function readBindFile(file) {

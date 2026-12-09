@@ -41,6 +41,7 @@ import { MOODS, IDLE_MOODS, SLEEPY } from './moods.js'
 import { createContent } from './content.js'
 import { moodHoldSeconds } from './body-dsl.js'
 import { TEMPO } from './tempo.js'
+import { clamp } from '../../../shared/util/num.js'
 
 /** Full idle draw interval (owner 2026-11-29: 16–30 s, livelier than 45–90). */
 export const IDLE_INTERVAL_MIN_MS = TEMPO.idle.minSec * 1000
@@ -110,7 +111,6 @@ export const HOVER_MOODS = Object.freeze({
   head: '悬停头', face: '悬停脸', hand: '悬停手', skirt: '悬停裙', tail: '悬停尾', body: '悬停身',
 })
 
-function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)) }
 
 function toMs(value) {
   const raw = value instanceof Date ? value.getTime() : Number(value)

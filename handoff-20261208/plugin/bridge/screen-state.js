@@ -16,22 +16,10 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 
+import { resolveStateDir } from './state-dir.js'
+
 export const SCREEN_STATE_FILE = 'screen-state.json'
 export const SCREEN_DEFAULT_ENABLED = true
-
-function resolveStateDir(stateDir) {
-  const raw = typeof stateDir === 'string' && stateDir.trim() ? stateDir.trim() : ''
-  if (!raw) return null
-  let expanded = raw
-  if (expanded === '~' || expanded.startsWith('~/')) {
-    expanded = path.join(process.env.HOME || process.env.USERPROFILE || '', expanded.slice(1))
-  }
-  expanded = expanded.replace(/%([^%]+)%/g, (match, name) => {
-    const value = process.env[name]
-    return typeof value === 'string' && value ? value : match
-  })
-  return path.resolve(expanded)
-}
 
 function readStateFile(file) {
   if (!file) return null

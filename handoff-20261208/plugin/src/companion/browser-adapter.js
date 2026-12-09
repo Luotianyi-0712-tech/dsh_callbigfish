@@ -21,6 +21,7 @@
  */
 
 import { createObservation } from './observation.js'
+import { raceTimeout } from '../shared/util/async.js'
 
 const DEFAULT_SAMPLE_MS = 1000
 const DEFAULT_SUBMIT_EVERY_MS = 25000
@@ -116,23 +117,6 @@ function numberOr(value, fallback) {
 function textOf(value, max = 200) {
   if (typeof value !== 'string') return ''
   return value.replace(/\s+/g, ' ').trim().slice(0, max)
-}
-
-function raceTimeout(promise, ms) {
-  return new Promise((resolve, reject) => {
-    let settled = false
-    const finish = (fn, value) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      fn(value)
-    }
-    const timer = setTimeout(() => finish(resolve, TIMEOUT), Math.max(1, ms))
-    Promise.resolve(promise).then(
-      value => finish(resolve, value),
-      error => finish(reject, error),
-    )
-  })
 }
 
 /** Seconds → `MM:SS` (`H:MM:SS` past an hour), matching the observation gist. */
@@ -322,7 +306,7 @@ export function createBrowserAdapter({
       }
       let result
       try {
-        result = await raceTimeout(pending, toolTimeoutMs)
+        result = await raceTimeout(pending, toolTimeoutMs, TIMEOUT)
       } catch (error) {
         markUnavailable(atMs, `execute-failed: ${String(error?.message || error)}`)
         return snapshot()

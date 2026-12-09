@@ -17,6 +17,7 @@
  */
 
 import { EMOTIONS, MOTIONS, LOOKS, OUTFITS, LIMITS } from '../contract.js'
+import { clamp } from './util/num.js'
 
 export const PLAN_VERSION = 1
 export const MAX_BEATS = 6
@@ -25,7 +26,6 @@ export const MIN_CUE_GAP_MS = LIMITS.minCueIntervalMs
 export const DEFAULT_CPS = 18
 
 const isEnum = (value, list) => typeof value === 'string' && list.includes(value)
-const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value))
 
 /** How many characters of speech fit in `ms` at `cps` (chars per second). */
 export function charsForMs(ms, cps = DEFAULT_CPS) {

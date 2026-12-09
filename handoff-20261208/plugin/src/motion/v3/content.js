@@ -28,6 +28,7 @@
  * match — the same “out of range → null” fallback as `ChineseLunisolarCalendar`.
  */
 import { CONTENT } from '../../content-data.js'
+import { clamp } from '../../../shared/util/num.js'
 
 /** `Conditions.cs` periods, as [from, to) local hours. 深夜 is 23–5. */
 export const PERIODS = Object.freeze({
@@ -101,7 +102,6 @@ const ALWAYS = Object.freeze({
   boost: 1,
 })
 
-function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)) }
 
 function isValidDay(month, day) {
   if (!Number.isInteger(month) || month < 1 || month > 12) return false

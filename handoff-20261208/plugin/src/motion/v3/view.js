@@ -17,6 +17,8 @@
  * with a caller-driven clock so the renderer and the tests use the same code.
  */
 
+import { clamp } from '../../../shared/util/num.js'
+
 /** Time constant for the camera follow; DeepFish's matrix has no filter, so
  *  this is deliberately short — it hides frame jitter, not motion. */
 export const VIEW_TAU_MS = 80
@@ -29,7 +31,6 @@ export const VIEW_LIMITS = Object.freeze({
   squash: 0.12,
 })
 
-function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)) }
 function num(v, fallback = 0) {
   const n = Number(v)
   return Number.isFinite(n) ? n : fallback

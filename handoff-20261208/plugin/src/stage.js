@@ -46,6 +46,7 @@
  * while Node (unit tests) has no `react` package and only imports the pure
  * helpers. Hooks throw a clear error if called without React.
  */
+import { MASK_INTERVAL_MS } from '../shared/protocol.js'
 import { regionAt } from './renderer.js'
 
 export { regionAt }
@@ -56,7 +57,8 @@ const SCALE_MAX = 2.2
 const EDGE_MARGIN = 24
 const MIN_VISIBLE = 48
 const MASK_ALPHA_THRESHOLD = 16
-const MASK_POLL_MS = 250
+/** Same value as `renderer.js` and the desktop page (`shared/protocol.js`). */
+const MASK_POLL_MS = MASK_INTERVAL_MS
 
 export const TAP_MOVE_THRESHOLD = 6
 export const TAP_MAX_DURATION_MS = 700

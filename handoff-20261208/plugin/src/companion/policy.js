@@ -35,6 +35,7 @@
  * `cadence: { enabled, dueAt, due }`。
  */
 
+import { clamp } from '../../shared/util/num.js'
 import { hasObservationMaterial } from './observation.js'
 
 const MINUTE = 60_000
@@ -114,8 +115,6 @@ export const POLICY_DEFAULTS = Object.freeze({
 })
 
 const POLICY_KEYS = Object.keys(POLICY_DEFAULTS)
-
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 
 function finiteOr(value, fallback) {
   const number = Number(value)

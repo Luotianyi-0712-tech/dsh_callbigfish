@@ -17,6 +17,8 @@
  * entry per group instead.
  */
 
+import { clamp } from '../../../shared/util/num.js'
+
 export const ATTACK_BASE_MS = 130
 export const RELEASE_BASE_MS = 520
 export const FLASH_ATTACK_MS = 90
@@ -42,7 +44,6 @@ const ATOM_RANGE = {
 }
 const OVERRIDE_PARAMS = ['ParamEyeLOpen', 'ParamEyeROpen']
 
-function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)) }
 function num(v, d = 0) { return Number.isFinite(Number(v)) ? Number(v) : d }
 
 /**

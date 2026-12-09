@@ -14,7 +14,10 @@
  * active, `companion` for a bound-but-idle session, `idle` when nothing is bound.
  */
 
-const CALL_STATES = new Set(['idle', 'ringing', 'active', 'ended', 'missed'])
+import { CALL_STATES } from '../contract.js'
+
+/** Membership test for one wire value (the list itself is the contract). */
+const CALL_STATE_SET = new Set(CALL_STATES)
 
 /** Empty payload (no session bound, no call) — also the projection default. */
 export function emptyCompanionStatus(at = 0) {
@@ -39,7 +42,7 @@ export function emptyCompanionStatus(at = 0) {
  * @param {number} [input.at]
  */
 export function buildCompanionStatus({ bound = false, session = null, call = null, missed = 0, at = Date.now() } = {}) {
-  const state = CALL_STATES.has(call?.state) ? call.state : 'idle'
+  const state = CALL_STATE_SET.has(call?.state) ? call.state : 'idle'
   const inCall = state === 'ringing' || state === 'active'
   const sessionId = (typeof session?.sessionId === 'string' && session.sessionId)
     || (typeof call?.sessionId === 'string' && call.sessionId)

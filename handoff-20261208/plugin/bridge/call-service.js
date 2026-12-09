@@ -19,6 +19,8 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 
+import { resolveStateDir } from './state-dir.js'
+
 export const CALL_RECORD_LIMIT = 500
 export const CALL_RECORD_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000
 /** §P2-B: an unanswered ring auto-ends as missed after 20 s. */
@@ -103,20 +105,6 @@ export function callRecordOf(call, context = {}, summary = null) {
     missed: call.missed === true,
     summary: summary && typeof summary.text === 'string' ? { at: summary.at, text: summary.text } : null,
   }
-}
-
-function resolveStateDir(stateDir) {
-  const raw = typeof stateDir === 'string' && stateDir.trim() ? stateDir.trim() : ''
-  if (!raw) return null
-  let expanded = raw
-  if (expanded === '~' || expanded.startsWith('~/')) {
-    expanded = path.join(process.env.HOME || process.env.USERPROFILE || '', expanded.slice(1))
-  }
-  expanded = expanded.replace(/%([^%]+)%/g, (match, name) => {
-    const value = process.env[name]
-    return typeof value === 'string' && value ? value : match
-  })
-  return path.resolve(expanded)
 }
 
 function parseLines(raw) {

@@ -26,6 +26,8 @@
  * `module/exports/require`; see that file for the loading contract).
  */
 
+import { MASK_INTERVAL_MS } from '../shared/protocol.js'
+import { FONT_STACK } from '../shared/typography.js'
 import {
   DEFAULT_PERF,
   TIER_IDLE_AFTER_MS,
@@ -114,7 +116,6 @@ const RESIZE_QUIET_MS = 500
  * to refit again, but a persistent mismatch must not loop fit→resize→fit. */
 const REFIT_WINDOW_MS = 5000
 const REFIT_MAX = 3
-const MASK_INTERVAL_MS = 250
 const FORCE_MASK_DELAY_MS = 150
 const READY_TIMEOUT_MS = 30000
 const CORE_TIMEOUT_MS = 15000
@@ -2740,7 +2741,7 @@ export async function bootDesktop(options = {}) {
       'display:flex', 'align-items:center', 'gap:8px', 'z-index:30',
       'padding:4px 10px', 'border-radius:999px',
       'background:rgba(11,22,38,.92)', 'border:1px solid rgba(255,255,255,.22)',
-      'color:#dcecff', 'font:12px/1.5 "PingFang SC","Microsoft YaHei",sans-serif',
+      'color:#dcecff', `font:12px/1.5 ${FONT_STACK}`,
       'pointer-events:auto', 'white-space:nowrap',
     ].join(';')
     const label = doc.createElement('span')

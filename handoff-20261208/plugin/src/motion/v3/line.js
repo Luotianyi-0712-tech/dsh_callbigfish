@@ -29,6 +29,8 @@
  * Pure JS, caller-driven clock: no timers, no DOM, deterministic for tests.
  */
 
+import { clamp } from '../../../shared/util/num.js'
+
 export const ACTION_CPS = 9
 export const DISPLAY_CPS = 12
 export const PUNCT_PAUSE_SECONDS = 0.12
@@ -37,7 +39,6 @@ export const ELLIPSIS_PAUSE_SECONDS = 0.25
 const PUNCTUATION = /[，。！？、,!?;；：:~～—]/
 const ELLIPSIS = /[…⋯]/
 
-function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)) }
 function num(v, fallback = 0) {
   const n = Number(v)
   return Number.isFinite(n) ? n : fallback

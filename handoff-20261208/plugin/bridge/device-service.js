@@ -24,6 +24,8 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 
+import { resolveStateDir } from './state-dir.js'
+
 export const PAIR_CODE_TTL_MS = 120_000
 export const PAIR_RATE_LIMIT = 5
 export const PAIR_RATE_WINDOW_MS = 60_000
@@ -71,20 +73,6 @@ export function hashPairSecret(secret) {
 export function maskPairCode(code) {
   const digits = String(code || '')
   return digits.length === 6 ? `•••${digits.slice(3)}` : '••••••'
-}
-
-function resolveStateDir(stateDir) {
-  const raw = typeof stateDir === 'string' && stateDir.trim() ? stateDir.trim() : ''
-  if (!raw) return null
-  let expanded = raw
-  if (expanded === '~' || expanded.startsWith('~/')) {
-    expanded = path.join(process.env.HOME || process.env.USERPROFILE || '', expanded.slice(1))
-  }
-  expanded = expanded.replace(/%([^%]+)%/g, (match, name) => {
-    const value = process.env[name]
-    return typeof value === 'string' && value ? value : match
-  })
-  return path.resolve(expanded)
 }
 
 function newDeviceId(now) {

@@ -23,9 +23,10 @@
  * which adds them before the slew limit and the physics blacklist.
  */
 
+import { clamp } from '../../../shared/util/num.js'
+
 const TAU = Math.PI * 2
 
-function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)) }
 
 function num(v, fallback = 0) {
   const n = Number(v)

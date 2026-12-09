@@ -22,6 +22,7 @@ import { MIN_GAP_MAX_SEC } from './src/companion/settings.js'
 import { PRESENCE_HEARTBEAT_MS, readPresenceFile, resolvePresenceFile } from './bridge/presence.js'
 import { isExtensionOrigin, normalizeVideo } from './bridge/extension-service.js'
 import { PROTOCOL_VERSION } from './shared/protocol.js'
+import { FONT_STACK } from './shared/typography.js'
 import { perfFromConfig } from './src/perf.js'
 
 const ROUTE = '/api/live2d-fatfish'
@@ -1519,7 +1520,7 @@ const DEFAULT_MEETING_PROCESSES = Object.freeze([
 const MISSING_STAGE_PAGE = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <title>大肥鱼 · 桌面舞台（未构建）</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#08111f;color:#dcecff;font:15px/1.7 system-ui,sans-serif}code{color:#7fd1ff;background:#12233a;padding:1px 5px;border-radius:5px}</style>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#08111f;color:#dcecff;font:15px/1.7 ${FONT_STACK}}code{color:#7fd1ff;background:#12233a;padding:1px 5px;border-radius:5px}</style>
 </head><body><main>
 <h1>舞台资源还没构建</h1>
 <p>主机上运行 <code>node scripts/build-desktop-stage.mjs</code>（或 <code>npm run build</code>），

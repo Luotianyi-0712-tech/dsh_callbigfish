@@ -19,6 +19,7 @@
  * from a Node test (the pure helpers below are the ones under test).
  */
 
+import { FONT_STACK } from '../shared/typography.js'
 import { createVoicePlayer } from '../voice/player.js'
 import {
   DEFAULT_VOICE_MODE,
@@ -63,7 +64,7 @@ const styles = {
     backdropFilter: 'blur(14px)',
     WebkitBackdropFilter: 'blur(14px)',
     color: COLOR.text,
-    font: '13px/1.5 system-ui, -apple-system, "Noto Sans CJK SC", "PingFang SC", sans-serif',
+    font: `13px/1.5 ${FONT_STACK}`,
   },
   header: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
   title: { margin: 0, fontSize: 16, fontWeight: 600, letterSpacing: '0.01em' },

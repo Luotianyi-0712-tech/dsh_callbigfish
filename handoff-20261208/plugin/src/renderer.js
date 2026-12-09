@@ -47,6 +47,7 @@
 export const MODEL_URL = '/api/live2d-fatfish?op=model3'
 export const CORE_URL = '/api/live2d-fatfish?op=core'
 
+import { MASK_INTERVAL_MS } from '../shared/protocol.js'
 import { createEngine } from './motion/v3/index.js'
 import { regionAt as resolveRegion } from './motion/v3/regions.js'
 import { moodHoldSeconds } from './motion/v3/body-dsl.js'
@@ -253,7 +254,8 @@ export const HAND_NEUTRAL_PARAMS = {
 }
 
 export const MOTION_SETTLE_MS = 1320
-export const MASK_INTERVAL_MS = 250
+/** Single-sourced in `shared/protocol.js`; re-exported for the tests/snapshots. */
+export { MASK_INTERVAL_MS }
 export const MASK_MAX_WIDTH = 180
 
 /* ---------------- gaze (measured signs) ---------------- */

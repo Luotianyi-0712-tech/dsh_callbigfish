@@ -36,6 +36,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { normalizeScene } from './scene-policy.js'
+import { raceTimeout } from '../shared/util/async.js'
 
 const BACKENDS = new Set(['auto', 'tool', 'command', 'llm', 'off'])
 const DATA_URL = /^data:image\/jpe?g;base64,/i
@@ -65,27 +66,6 @@ function sectionOf(config, key) {
 function cleanBase64(value) {
   const raw = typeof value === 'string' ? value.trim() : ''
   return DATA_URL.test(raw) ? raw.slice(raw.indexOf(',') + 1) : raw
-}
-
-/**
- * Resolve with the TIMEOUT sentinel after `ms`; a rejection of the underlying
- * promise propagates so callers can log the real reason instead of "timeout".
- */
-function raceTimeout(promise, ms) {
-  return new Promise((resolve, reject) => {
-    let settled = false
-    const finish = (fn, value) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      fn(value)
-    }
-    const timer = setTimeout(() => finish(resolve, TIMEOUT), Math.max(1, ms))
-    Promise.resolve(promise).then(
-      value => finish(resolve, value),
-      error => finish(reject, error),
-    )
-  })
 }
 
 function textOf(value, max) {
@@ -333,7 +313,7 @@ export function createVision({
     }
     let result
     try {
-      result = await raceTimeout(pending, timeoutMs)
+      result = await raceTimeout(pending, timeoutMs, TIMEOUT)
     } catch (error) {
       noteFailure(`tool ${toolName} failed: ${String(error?.message || error)}`)
       return null
@@ -489,7 +469,7 @@ export function createVision({
     })()
     let text
     try {
-      text = await raceTimeout(collect, timeoutMs)
+      text = await raceTimeout(collect, timeoutMs, TIMEOUT)
     } catch (error) {
       noteFailure(`llm backend failed: ${String(error?.message || error)}`)
       return null

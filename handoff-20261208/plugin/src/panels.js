@@ -11,6 +11,8 @@
  * React is resolved lazily for the same reason as `bubble.js`: the pure helpers
  * below stay importable from a Node test without a DOM or a React copy.
  */
+import { FONT_STACK } from '../shared/typography.js'
+
 const React = typeof require === 'function' ? require('react') : null
 
 const PANEL_STYLE = {
@@ -27,12 +29,12 @@ const PANEL_STYLE = {
   border: '1px solid #ffffff26',
   boxShadow: '0 14px 40px #00000066',
   color: '#dcecff',
-  font: '12px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
+  font: `12px/1.5 ${FONT_STACK}`,
   backdropFilter: 'blur(10px)',
   pointerEvents: 'auto',
 }
 
-const H = { margin: '0 0 8px', font: '600 13px/1.4 -apple-system, "PingFang SC", sans-serif' }
+const H = { margin: '0 0 8px', font: `600 13px/1.4 ${FONT_STACK}` }
 const MUTED = { color: '#8fa9c6' }
 const ROW = { display: 'flex', justifyContent: 'space-between', gap: 8, padding: '3px 0', borderBottom: '1px solid #ffffff12' }
 const BTN = {

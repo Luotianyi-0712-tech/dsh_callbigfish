@@ -11,6 +11,8 @@
  * after a mutation so a badge does not wait a full second.
  */
 
+import { CALL_STATES } from '../contract.js'
+
 export const SESSION_STATUS_URL = '/api/live2d-fatfish?op=session-status'
 /**
  * A9: the desktop shell page has the shell's bind cookie, never a DSH login
@@ -51,7 +53,8 @@ export function desktopOpPath(op) {
   return DESKTOP_OP_PATHS[op] || null
 }
 
-const CALL_STATES = new Set(['idle', 'ringing', 'active', 'ended', 'missed'])
+/** Wire-value membership; the list itself is `contract.js`'s CALL_STATES. */
+const CALL_STATE_SET = new Set(CALL_STATES)
 
 function objectOf(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null
@@ -102,7 +105,7 @@ export function normalizeSessionStatus(body, { now = () => Date.now() } = {}) {
       : null,
     catalog: objectOf(value.catalog),
     call: {
-      state: CALL_STATES.has(call.state) ? call.state : 'idle',
+      state: CALL_STATE_SET.has(call.state) ? call.state : 'idle',
       since: Number.isFinite(call.since) ? call.since : null,
       durationMs: Number.isFinite(call.durationMs) ? Math.max(0, call.durationMs) : 0,
       sessionId: typeof call.sessionId === 'string' ? call.sessionId : null,

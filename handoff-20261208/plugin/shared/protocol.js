@@ -18,6 +18,14 @@
 
 export const PROTOCOL_VERSION = 1
 
+/**
+ * How often a stage re-samples the character's hit mask (ms): the Web stage's
+ * poll, the desktop page's poll and `renderer.js`'s own `regionAt` cache all
+ * tested this value by hand (§H5). One constant, so a sampling-rate change is
+ * one line.
+ */
+export const MASK_INTERVAL_MS = 250
+
 /** Event names of protocol v1. Frozen: rename only with a version bump. */
 export const EVENTS = Object.freeze({
   hello: 'hello',

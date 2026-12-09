@@ -55,6 +55,7 @@ import {
 import { createVtsMapper } from './vts-map.js'
 import { partitionWritable } from './params.js'
 import { MOODS } from './moods.js'
+import { clamp } from '../../../shared/util/num.js'
 
 /** Size / time multipliers (Body.cs:352-366). */
 export const MODIFIERS = Object.freeze({
@@ -138,7 +139,6 @@ const BODY_DIRECT = new Set(['LeanInput', 'ShoulderYy', 'ShoulderX'])
 const REFLEX = new Set(REFLEX_WORDS)
 const TOKEN_SPLIT = /[\s\u3000、，,]+/
 
-function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)) }
 function num(v, fallback = 0) {
   const n = Number(v)
   return Number.isFinite(n) ? n : fallback

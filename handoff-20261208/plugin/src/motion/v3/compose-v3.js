@@ -23,8 +23,8 @@
  * bypass either safety net.
  */
 import { NEUTRAL, partitionWritable } from './params.js'
+import { clamp } from '../../../shared/util/num.js'
 
-function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)) }
 
 /**
  * Per-tick slew limits (units at 60 Hz). They exist because the pose player

@@ -25,6 +25,7 @@
  *
  * React is pulled lazily so this module stays importable from a Node test.
  */
+import { FONT_STACK } from '../shared/typography.js'
 
 const LINE_HEIGHT = 20
 const MAX_LINES = 6
@@ -430,7 +431,7 @@ export function SpeechBubble({ text = '', visible, anchor, onSkip, theme = 'auto
         border: `2px solid ${palette.border}`,
         borderRadius: 16,
         boxShadow: `3px 3px 0 ${palette.shadow}`,
-        font: `500 14px/${LINE_HEIGHT}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`,
+        font: `500 14px/${LINE_HEIGHT}px ${FONT_STACK}`,
         pointerEvents: 'auto',
         cursor: 'pointer',
         userSelect: 'none',

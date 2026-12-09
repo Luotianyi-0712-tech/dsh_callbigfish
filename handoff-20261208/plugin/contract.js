@@ -11,6 +11,14 @@ export const MOTIONS = ['none', 'hand_raise', 'point_on', 'grass_on', 'tracking_
 export const LOOKS = ['user', 'screen', 'away', 'down']
 export const OUTFITS = ['keep', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6']
 
+/**
+ * Call lifecycle states (CONTRACTS-P2P3 §P2-A/B): the wire value of
+ * `live2d.companion.call.state` and of every `{type:'call'}` frame.
+ * `missed` is an *ended* call that was never answered. Frozen — the projection,
+ * the bus client and the Host schema all read this one list.
+ */
+export const CALL_STATES = Object.freeze(['idle', 'ringing', 'active', 'ended', 'missed'])
+
 export const OUTFIT_PRESETS = {
   P1: { Clothes1: 1, Clothes2: 0, Clothes3: 0, Clothes4: 0, Clothes5: 1 },
   P2: { Clothes1: 0, Clothes2: 0, Clothes3: 0, Clothes4: 0, Clothes5: 1 },

@@ -29,6 +29,7 @@
  */
 
 import { createObservation } from './observation.js'
+import { raceTimeoutToNull } from '../shared/util/async.js'
 
 const DEFAULT_INTERVAL_SEC = 12
 const DEFAULT_P_SAMPLE = 20
@@ -48,21 +49,6 @@ function sectionOf(config, key) {
 function numberOr(value, fallback) {
   const n = Number(value)
   return Number.isFinite(n) && n >= 0 ? n : fallback
-}
-
-/** Resolve with null after `ms`; the losing promise is never left unhandled. */
-function raceTimeout(promise, ms) {
-  return new Promise(resolve => {
-    let settled = false
-    const finish = value => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(value)
-    }
-    const timer = setTimeout(() => finish(null), Math.max(1, ms))
-    Promise.resolve(promise).then(finish, () => finish(null))
-  })
 }
 
 /**
@@ -196,7 +182,7 @@ export function createScreenLoop({
     try {
       samples += 1
       try {
-        frame = await raceTimeout(capture.request({ maxSide, at: atMs }), timeoutMs)
+        frame = await raceTimeoutToNull(capture.request({ maxSide, at: atMs }), timeoutMs)
       } catch (error) {
         lastError = `capture-failed: ${String(error?.message || error)}`
         return skip('capture-failed')
@@ -224,7 +210,7 @@ export function createScreenLoop({
       visionCalls += 1
       let reading = null
       try {
-        reading = await raceTimeout(vision.analyze({
+        reading = await raceTimeoutToNull(vision.analyze({
           jpegBase64: frame.jpegBase64,
           width: frame.width,
           height: frame.height,

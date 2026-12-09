@@ -42,6 +42,7 @@ import { createComposer } from './compose-v3.js'
 import { createAmbient } from './ambient.js'
 import { createGaze } from './gaze.js'
 import { createBody } from './body-dsl.js'
+import { clamp } from '../../../shared/util/num.js'
 import { createLine } from './line.js'
 import { createView } from './view.js'
 import { NEUTRAL } from './params.js'
@@ -49,7 +50,6 @@ import { REDUCED_MOTION_GAINS } from './tempo.js'
 
 const TAU = Math.PI * 2
 
-function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)) }
 
 /** Small deterministic PRNG (mulberry32). */
 export function mulberry32(seed) {

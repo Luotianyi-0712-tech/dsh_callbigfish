@@ -24,6 +24,8 @@
  * curves would otherwise drop the raised arm behind the body.
  */
 
+import { clamp } from '../../../shared/util/num.js'
+
 export const HAND_HOLD_PARAMS = Object.freeze({
   chest: { Movement2: 1, Param56: 1, Param57: 0, Param62: 0.034, Param59: 0.476, Param60: 0.88, Param61: 0.2 },
   point: {
@@ -169,7 +171,6 @@ function springConfig(ms) {
 const ATTACK_SPRING = springConfig(ATTACK_MS)
 const RELEASE_SPRING = springConfig(RELEASE_MS)
 
-function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)) }
 
 /** Advance one spring by dt (sub-stepped for stable long frames). */
 function step(x, v, target, cfg, dt) {

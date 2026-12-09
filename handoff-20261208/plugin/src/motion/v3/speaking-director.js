@@ -23,15 +23,17 @@
  * DOM, or schedules timers of its own.
  */
 
+import { clamp } from '../../../shared/util/num.js'
+
 /** Nod envelope length in `engine.js` (`NOD_MS`). */
 const NOD_MS = 320
-/** Default hold of a hand lane gesture in `engine.js`. */
+/** Default hold of a hand lane gesture in `engine.js`.
+ *  The shared clamp lives at the top of this module. */
 const GESTURE_HOLD_MS = 2400
 /** Small holds the hand lane supports without a motion3 clip. */
 export const SPEAKING_GESTURES = Object.freeze(['chest', 'point', 'grass', 'wave', 'chin'])
 
 function between(rand, min, max) { return min + rand() * (max - min) }
-function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)) }
 
 /**
  * @param {object} [options]
