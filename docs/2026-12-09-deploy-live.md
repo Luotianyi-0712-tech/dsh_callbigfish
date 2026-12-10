@@ -47,3 +47,11 @@
 - 回滚壳：把 fatfish-shell-old-20261207-ef8406a6.exe 覆盖回 fatfish-shell.exe，重启。
 - 回滚插件：dsh plugin --profile web add <安装前旧 tgz> 或恢复 installed-plugin-0.7.3 + profile 备份，然后重启 DSH。
 - 回滚扩展：把 old-ext-0.2.0-20261209 覆盖回 Chrome 加载目录，Chrome 扩展页点“重新加载”。
+## 5. 2026-12-10 21:55 最终确认（用户批准全量替换后）
+
+- **DSH 插件已是新版**：运行中的 web 服务 PID 23884 启动于 2026-12-10 10:33:39，晚于 0.8.0 安装（2026-12-09 21:18）；profile 依赖与 node_modules 均为 0.8.0，因此内存中加载的是 0.8.0，不是旧 0.7.3。
+- **壳已替换为新版**：检查发现 21:39 有一个旧版 exe（文件名 fatfish-shell-old-20261207-ef8406a6.exe，PID 33012）被从资源管理器启动，占着单实例；已优雅关闭。21:53:22 启动正式路径 `E:\apps\FatFish\fatfish-shell.exe`（PID 37544，Session 1，sha256 5c5108…de40），日志显示 fit_window 576×720 CSS×1.5、update_mask、拖拽等正常。
+- **扩展加载路径**为 `E:\root\projects\live2d-fatfish\handoff-20261208\outer\ext`，manifest 已是 0.2.1；Chrome 于 2026-12-10 10:34 启动，加载此路径。
+- **Git 全量替换**：`master` 已 fast-forward 到 `11464e2`，与清理分支同一提交；打 tag `v0.8.0-cleanup`。仓库没有配置任何 remote，因此无法执行 `git push`；改动已全部落在本地 master 与 tag。
+- 旧插件目录、旧壳 exe、旧扩展目录均保留在上述备份路径，未删除。
+
